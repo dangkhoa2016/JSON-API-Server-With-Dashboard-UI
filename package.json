@@ -10,11 +10,12 @@
     "preview": "vite preview",
     "start": "yarn build && NODE_ENV=production node dist/boot.js",
     "check": "vue-tsc -b",
-    "format": "prettier --write .",
+    "format": "prettier --write \"**/*.{js,cjs,mjs,ts,tsx,vue,css,scss}\"",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage --passWithNoTests",
-    "prepare": "husky"
+    "prepare": "husky",
+    "format:check": "prettier --check \"**/*.{js,cjs,mjs,ts,tsx,vue,css,scss}\""
   },
   "dependencies": {
     "@hono/node-server": "^2.0.5",
