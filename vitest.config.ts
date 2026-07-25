@@ -23,6 +23,7 @@ export default defineConfig({
       "db/**/*.spec.ts",
       "web/**/*.test.ts",
       "web/**/*.spec.ts",
+      "scripts/**/*.test.ts",
     ],
     setupFiles: ["api/__tests__/vitest.setup.ts"],
     coverage: {
