@@ -6,7 +6,6 @@ import ResourceSearch from '@/components/ResourceSearch.vue'
 import ResourceFormDialog from '@/components/resource/ResourceFormDialog.vue'
 import ResourceDeleteDialog from '@/components/resource/ResourceDeleteDialog.vue'
 import { Plus } from '@lucide/vue'
-
 import type { ResourceField } from '@/lib/resourceFields'
 
 interface ResourceItem {
@@ -14,7 +13,7 @@ interface ResourceItem {
   [key: string]: unknown;
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   title: string
   fields: ResourceField[]
   items?: ResourceItem[]
@@ -25,7 +24,10 @@ const props = defineProps<{
   isCreating: boolean
   isUpdating: boolean
   icon?: Component
-}>()
+  canDelete?: boolean
+}>(), {
+  canDelete: true,
+})
 
 const emit = defineEmits<{
   create: [data: Record<string, unknown>]
@@ -255,6 +257,7 @@ function onSort(field: string | undefined, order: 'asc' | 'desc') {
       :per-page="perPage"
       :sort-field="sortField"
       :sort-order="sortOrder"
+      :can-delete="canDelete"
       @edit="openEdit"
       @delete="handleDelete"
       @update:page="goToPage"
