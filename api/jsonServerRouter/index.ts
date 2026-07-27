@@ -11,6 +11,7 @@ import {
   handleUpdate,
   handleDelete,
 } from "./handlers";
+import { getFeatureCards } from "./featureCards";
 
 export const VALID_RESOURCES = ["users", "posts", "comments", "albums", "photos", "todos"] as const;
 
@@ -71,8 +72,7 @@ type DeserializedUser = Omit<User, "address" | "company"> & {
   company: string | object | null;
 };
 
-function deserializeUser(user: User | null): DeserializedUser | null {
-  if (!user) return user;
+function deserializeUser(user: User): DeserializedUser {
   return {
     ...user,
     address: typeof user.address === "string" ? tryParseJson(user.address) : user.address,
@@ -83,6 +83,27 @@ function deserializeUser(user: User | null): DeserializedUser | null {
 export type ResourceCounts = Record<(typeof VALID_RESOURCES)[number], number>;
 
 export const jsonServerRouter = createRouter({
+  getCounts: publicQuery.query(async () => {
+    const [userCount, postCount, commentCount, albumCount, photoCount, todoCount] = await Promise.all([
+      handleCount("users", users),
+      handleCount("posts", posts),
+      handleCount("comments", comments),
+      handleCount("albums", albums),
+      handleCount("photos", photos),
+      handleCount("todos", todos),
+    ]);
+    return {
+      users: userCount,
+      posts: postCount,
+      comments: commentCount,
+      albums: albumCount,
+      photos: photoCount,
+      todos: todoCount,
+    } satisfies ResourceCounts;
+  }),
+
+  getFeatureCards: publicQuery.query(() => getFeatureCards()),
+
   // ===== USERS =====
   users: createRouter({
     list: publicQuery.input(listInputSchema).query(async ({ input }) => {
@@ -102,7 +123,7 @@ export const jsonServerRouter = createRouter({
 
     getById: publicQuery.input(z.object({ id: z.number().int().positive() })).query(async ({ input }) => {
       const item = await handleGetById<User>("users", users, input.id);
-      return deserializeUser(item);
+      return item ? deserializeUser(item) : null;
     }),
 
     create: publicQuery
@@ -139,7 +160,7 @@ export const jsonServerRouter = createRouter({
       )
       .mutation(async ({ input }) => {
         const result = await handleUpdate<User>("users", users, input.id, serializeUser(input.data));
-        return deserializeUser(result);
+        return result ? deserializeUser(result) : null;
       }),
 
     delete: publicQuery
