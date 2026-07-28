@@ -47,6 +47,7 @@ export const env = {
   cacheTtlSeconds: optionalInt("CACHE_TTL_SECONDS", 300),
   // Debug
   debugSql: optionalBool("DEBUG_SQL", false),
+  httpLogEnabled: optionalBool("HTTP_LOG_ENABLED", true),
   // Security
   corsOrigins: optional("CORS_ORIGINS", "*"),
   corsOriginList: (() => {
