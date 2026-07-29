@@ -5,7 +5,7 @@ import { hash, verify } from "@node-rs/argon2";
 import { createRouter, publicQuery, adminQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import * as schema from "../db/schema";
-import { replaceSeedData } from "../db/seed";
+import { replaceSeedData } from "../db/seed-data";
 import type { SeedDb } from "../db/config";
 import { createSession, getSessionToken, verifySession } from "./lib/adminAuth";
 const ALLOWED_RESET_KEYS = new Set([
