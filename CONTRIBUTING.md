@@ -208,6 +208,39 @@ git push origin feat/your-feature-name
 - **Frontend**: Vue Test Utils with jsdom
 - **Integration**: Real SQLite + HTTP tests
 
+### Commit coverage verification
+
+A per-commit coverage tool with a safety fixture harness is in `manual-test-coverage/`:
+
+- **Default** (no arguments): includes every commit from root through `HEAD`.
+- **Explicit `BASE HEAD`**: base-exclusive `BASE..HEAD` range (standard Git semantics).
+- Run the harness in CI via `yarn test:coverage-verifier`.
+
+```bash
+# Verify coverage for all commits from root to HEAD (default, root included)
+bash manual-test-coverage/verify-commit-coverage.sh
+
+# Verify BASE..HEAD (BASE excluded)
+bash manual-test-coverage/verify-commit-coverage.sh <base-sha> <head-sha>
+
+# Customize threshold, project root, test command, or output directory
+bash manual-test-coverage/verify-commit-coverage.sh \
+  --threshold 90 \
+  --project-root /path/to/repo \
+  --test-command "yarn test:coverage" \
+  --install \
+  --output-dir /tmp/commit-coverage
+
+# Run the fixture harness (isolated, not real project coverage)
+yarn test:coverage-verifier
+```
+
+**Flags**: `--threshold <n>` (default 80), `--project-root <path>`, `--test-command <cmd>`, `--output-dir <path>` (default `manual-test-coverage/`), `--install` (enable dependency installation). The verifier uses git worktrees to check each commit in isolation without leaving dirty state.
+
+## Changelog drafts
+
+Run `bash scripts/generate-changelog.sh` to write `changelog-draft.md` for review. To select an output file and revision range, run `bash scripts/generate-changelog.sh /tmp/changelog.md BASE`. Review the draft before updating `CHANGELOG.md`.
+
 ## Questions?
 
 If you have questions, please open an issue or reach out to the maintainers.
