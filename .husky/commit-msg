@@ -1,4 +1,6 @@
-yarn commitlint --edit "$1"
+if git rev-parse --quiet --verify MERGE_HEAD >/dev/null; then
+  exit 0
+fi
 
-# Run commit message policy check
-node scripts/check-commit-message.mjs "$1"
+git stripspace --strip-comments < "$1" | node scripts/check-commit-message.mjs /dev/stdin &&
+  yarn commitlint --edit "$1"
