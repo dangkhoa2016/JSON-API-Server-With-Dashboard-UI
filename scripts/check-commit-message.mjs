@@ -1,17 +1,16 @@
 #!/usr/bin/env node
-import { readFileSync } from 'fs';
+import { readFileSync } from 'node:fs';
 
 const msgFile = process.argv[2];
 if (!msgFile) process.exit(0);
 
-const msg = readFileSync(msgFile, 'utf8').trim();
-const lines = msg.split('\n');
+const lines = readFileSync(msgFile, 'utf8').trimEnd().split(/\r?\n/);
 
-let errors = [];
+const errors = [];
 
 const subject = lines[0];
 
-if (!msg || lines.length === 0 || (lines.length === 1 && lines[0].trim() === '')) {
+if (!subject) {
   errors.push('Commit message is empty');
 }
 
@@ -36,15 +35,34 @@ if (subject) {
   }
 }
 
-if (lines.length < 2 || lines.slice(1).every(l => l.trim() === '')) {
+const bodyAndFooters = lines.slice(2);
+const footerPattern = /^(?:BREAKING CHANGE|[A-Za-z0-9-]+)(?:: | #)\S/;
+const footerIndex = bodyAndFooters.findIndex((line, i) =>
+  i > 0 && !bodyAndFooters[i - 1].trim() && footerPattern.test(line)
+);
+const body = footerIndex === -1 ? bodyAndFooters : bodyAndFooters.slice(0, footerIndex);
+
+if (lines[1] !== undefined && lines[1].trim() !== '') {
+  errors.push('Leave a blank line between the subject and body');
+}
+if (!body.some(line => /^- \S/.test(line))) {
   errors.push('Commit message body is required (use bullet points with "- ")');
-} else {
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() === '') continue;
-    if (!line.startsWith('- ')) {
-      errors.push(`Line ${i + 1} does not start with "- ": "${line}"`);
-    }
+}
+
+let inBullet = false;
+for (const [i, line] of body.entries()) {
+  if (!line.trim()) {
+    inBullet = false;
+  } else if (/^- \S/.test(line)) {
+    inBullet = true;
+  } else if (!inBullet || !/^ {2}\S/.test(line)) {
+    errors.push(`Line ${i + 3} must start a bullet or continue one with two spaces`);
+  }
+}
+
+for (const [i, line] of bodyAndFooters.entries()) {
+  if ([...line].length > 100) {
+    errors.push(`Line ${i + 3} exceeds 100 chars`);
   }
 }
 
