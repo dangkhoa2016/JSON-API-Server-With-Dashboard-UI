@@ -34,6 +34,7 @@ export default defineConfig({
         "api/lib/vite.ts",
         "db/migrations/**",
         "db/seed.js",
+        "db/seed-data.js",
         "db/seed-settings.js",
         "db/seed-admin.js",
         "web/__tests__/**",
