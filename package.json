@@ -26,6 +26,15 @@
     "prepare": "husky",
     "format:check": "prettier --check \"**/*.{js,cjs,mjs,ts,tsx,vue,css,scss}\""
   },
+  "lint-staged": {
+    "*.{ts,tsx,vue}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{json,md,yaml,yml}": [
+      "prettier --write"
+    ]
+  },
   "dependencies": {
     "@hono/node-server": "^2.0.5",
     "@libsql/client": "^0.17.4",
@@ -67,6 +76,7 @@
     "globals": "^17.6.0",
     "husky": "^9.1.7",
     "jsdom": "^29.1.1",
+    "lint-staged": "^17.2.0",
     "postcss": "^8.5.15",
     "prettier": "^3.8.4",
     "tailwindcss": "^4.3.1",
