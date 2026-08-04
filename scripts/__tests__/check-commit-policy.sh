@@ -5,6 +5,7 @@ echo "=== Test: commit policy enforcement ==="
 
 MSG_SCRIPT="$(cd "$(dirname "$0")/../.." && pwd)/scripts/check-commit-message.mjs"
 SIZE_SCRIPT="$(cd "$(dirname "$0")/../.." && pwd)/scripts/check-commit-size.sh"
+CI_FILE="$(cd "$(dirname "$0")/../.." && pwd)/.github/workflows/ci.yml"
 
 MSG_REPO=$(mktemp -d)
 SIZE_REPO=$(mktemp -d)
@@ -17,6 +18,7 @@ git config user.name "Test"
 
 cat > valid-msg.txt << 'EOF'
 fix(api): handle null pointer in parser
+
 - Guard against null reference in JSON parser
 - Add regression test for empty body case
 EOF
@@ -111,23 +113,48 @@ EOF
 
 cat > conv-feat.txt << 'EOF'
 feat: add thing
+
 - Add the thing
 EOF
 
 cat > conv-scope.txt << 'EOF'
 feat(api): add thing
+
 - Add the thing
 EOF
 
 cat > conv-test.txt << 'EOF'
 test(frontend): cover dialog
+
 - Cover the dialog
 EOF
 
 cat > conv-breaking.txt << 'EOF'
 feat(api)!: drop old endpoint
+
 - Drop the old endpoint
+  and update client examples to use the current route.
+
+BREAKING CHANGE: Remove the old endpoint.
+Refs #123
 EOF
+
+cat > missing-separator.txt << 'EOF'
+fix(api): correct response shape
+- Describe the corrected response
+EOF
+
+printf 'docs: update client examples\n\n- %0100d\n' 0 > long-bullet.txt
+
+if node "$MSG_SCRIPT" missing-separator.txt 2>&1; then
+  echo "FAIL: accepted missing blank line"
+  exit 1
+fi
+
+if node "$MSG_SCRIPT" long-bullet.txt 2>&1; then
+  echo "FAIL: accepted a bullet longer than 100 characters"
+  exit 1
+fi
 
 echo ""
 echo "--- Test 8: subject without conventional prefix ---"
@@ -167,6 +194,71 @@ if node "$MSG_SCRIPT" conv-breaking.txt 2>&1; then echo "PASS: accepted breaking
 
 echo ""
 echo "=== All message policy tests PASS ==="
+
+echo ""
+echo "=== CI policy structure tests ==="
+
+[ -f "$CI_FILE" ] || { echo "FAIL: $CI_FILE missing"; exit 1; }
+
+python3 - "$CI_FILE" << 'PY'
+import re, sys
+
+path = sys.argv[1]
+text = open(path, encoding='utf-8').read()
+
+m = re.search(r'^  commit-policy:\n((?:.|\n)*?)(?=^  [a-zA-Z0-9_-]+:\n)', text, re.M)
+if not m:
+    print("FAIL: commit-policy job block not found")
+    sys.exit(1)
+block = m.group(1)
+
+# Job-level dependabot skip is not allowed: only the message step may be exempt.
+if re.search(r'^    if: .*dependabot', block, re.M):
+    print("FAIL: job-level dependabot condition present")
+    sys.exit(1)
+
+steps = {}
+cur_name = None
+for line in block.splitlines():
+    sm = re.match(r'^      - name: (.+)$', line)
+    if sm:
+        cur_name = sm.group(1)
+        steps[cur_name] = []
+    elif cur_name is not None:
+        steps[cur_name].append(line)
+steps = {name: '\n'.join(body) for name, body in steps.items()}
+
+
+def has_dependabot(body):
+    return bool(re.search(r'github\.actor\s*!=\s*[^ \n]*dependabot', body))
+
+
+message = steps.get("Check commit message")
+if message is None:
+    print("FAIL: 'Check commit message' step not found")
+    sys.exit(1)
+if not has_dependabot(message):
+    print("FAIL: 'Check commit message' step missing dependabot condition")
+    sys.exit(1)
+if "--format='%an'" not in message or '"dependabot[bot]"' not in message:
+    print("FAIL: 'Check commit message' step missing dependabot author-name skip")
+    sys.exit(1)
+
+for name in (
+    "Test commit coverage verifier isolation",
+    "Check commit size",
+    "Check per-commit coverage recovery",
+):
+    body = steps.get(name)
+    if body is None:
+        print("FAIL: step '%s' not found" % name)
+        sys.exit(1)
+    if has_dependabot(body):
+        print("FAIL: step '%s' has dependabot condition" % name)
+        sys.exit(1)
+
+print("PASS: CI policy structure")
+PY
 
 echo ""
 echo "=== Size policy tests ==="
