@@ -210,6 +210,39 @@ git push origin feat/ten-tinh-nang-cua-ban
 - **Frontend**: Vue Test Utils với jsdom
 - **Integration**: Test SQLite + HTTP thực
 
+### Kiểm tra coverage commit
+
+Công cụ kiểm tra coverage từng commit và safety fixture harness có sẵn trong `manual-test-coverage/`:
+
+- **Mặc định** (không tham số): bao gồm mọi commit từ root đến `HEAD`.
+- **Explicit `BASE HEAD`**: range `BASE..HEAD` theo chuẩn Git (base-exclusive).
+- Chạy harness trong CI qua `yarn test:coverage-verifier`.
+
+```bash
+# Kiểm tra coverage từ root đến HEAD (mặc định, root được bao gồm)
+bash manual-test-coverage/verify-commit-coverage.sh
+
+# Kiểm tra BASE..HEAD (BASE bị loại trừ)
+bash manual-test-coverage/verify-commit-coverage.sh <base-sha> <head-sha>
+
+# Tùy chỉnh ngưỡng, thư mục dự án, lệnh test, hoặc thư mục output
+bash manual-test-coverage/verify-commit-coverage.sh \
+  --threshold 90 \
+  --project-root /path/to/repo \
+  --test-command "yarn test:coverage" \
+  --install \
+  --output-dir /tmp/commit-coverage
+
+# Chạy fixture harness (độc lập, không phải coverage dự án thật)
+yarn test:coverage-verifier
+```
+
+**Cờ**: `--threshold <n>` (mặc định 80), `--project-root <path>`, `--test-command <cmd>`, `--output-dir <path>` (mặc định `manual-test-coverage/`), `--install` (bật cài đặt dependencies). Công cụ dùng git worktrees để kiểm tra từng commit riêng lẻ mà không làm thay đổi trạng thái hiện tại.
+
 ## Câu hỏi?
 
 Nếu bạn có câu hỏi, vui lòng mở issue hoặc liên hệ với các maintainers.
+
+## Bản nháp changelog
+
+Chạy `bash scripts/generate-changelog.sh` để tạo `changelog-draft.md`. Để chọn tệp đầu ra và phạm vi revision, chạy `bash scripts/generate-changelog.sh /tmp/changelog.md BASE`. Đọc lại bản nháp trước khi cập nhật `CHANGELOG.md`.
