@@ -42,3 +42,6 @@ coverage/
 .nyc_output/
 # Yarn
 .yarn/install-state.gz
+
+# Generated changelog draft
+/changelog-draft.md

@@ -1,0 +1,25 @@
+# Nhật ký thay đổi
+
+**Tiếng Việt** | [English](CHANGELOG.md)
+
+## [1.0.0]
+
+### Bổ sung
+
+- Các API CRUD qua REST và tRPC cho người dùng, bài viết, bình luận, album, ảnh và việc cần làm.
+- Dashboard Vue 3 thích ứng với kích thước màn hình, có giao diện sáng/tối, bộ lọc, sắp xếp, phân trang và bộ chọn quan hệ.
+- Lưu trữ SQLite, dữ liệu mẫu, kiểm tra sức khỏe và đếm tài nguyên, cùng quản lý cấu hình quản trị.
+- Giới hạn tốc độ và bộ nhớ đệm bằng Redis, có phương án dự phòng trong bộ nhớ và tăng dần hình phạt.
+- Phiên quản trị dùng chữ ký HMAC với xác thực độc lập qua `X-Dashboard-Session` và tương thích Bearer cũ.
+
+### Thay đổi
+
+
+### Bảo mật
+
+- Băm mật khẩu quản trị bằng Argon2, giới hạn lần đăng nhập, ký phiên có thời hạn và che các cài đặt nhạy cảm.
+- Từ chối header phiên tùy chỉnh không hợp lệ mà không chuyển sang thông tin xác thực thứ hai.
+
+### Kiểm thử và tài liệu
+
+- Kiểm thử tự động cho API, cơ sở dữ liệu, frontend; quy trình trình duyệt Playwright và tập lệnh nghiệm thu HTTP.
