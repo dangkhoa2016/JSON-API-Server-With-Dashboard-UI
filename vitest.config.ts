@@ -25,6 +25,7 @@ export default defineConfig({
       "web/**/*.spec.ts",
       "scripts/**/*.test.ts",
     ],
+    exclude: ["web/e2e/**"],
     setupFiles: ["api/__tests__/vitest.setup.ts"],
     coverage: {
       provider: "v8",
