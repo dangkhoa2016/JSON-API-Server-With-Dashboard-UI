@@ -57,7 +57,7 @@
     "ioredis": "^5.11.1",
     "superjson": "^2.2.6",
     "tailwind-merge": "^3.6.0",
-    "vue": "^3.5.13",
+    "vue": "^3.5.41",
     "vue-router": "^4.5.0",
     "vue-sonner": "^2.0.9",
     "zod": "^4.4.3"
@@ -72,7 +72,7 @@
     "@types/node": "^25.9.3",
     "@vitejs/plugin-vue": "^6.0.7",
     "@vitest/coverage-v8": "^4.1.9",
-    "@vue/compiler-dom": "3.5.40",
+    "@vue/compiler-dom": "3.5.41",
     "@vue/test-utils": "^2.4.11",
     "esbuild": "^0.28.1",
     "eslint": "^10.5.0",
