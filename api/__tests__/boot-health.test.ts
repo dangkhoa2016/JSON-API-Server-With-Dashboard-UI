@@ -11,5 +11,12 @@ describe("GET /api/health - healthy", () => {
     expect(body.db).toBe("connected");
     expect(body).toHaveProperty("timestamp");
     expect(body).toHaveProperty("uptime");
+    expect(body.redis).toBe("disabled");
+    expect(body.rateLimit).toMatchObject({
+      enabled: expect.any(Boolean),
+      max: expect.any(Number),
+      windowMs: expect.any(Number),
+    });
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
   });
 });

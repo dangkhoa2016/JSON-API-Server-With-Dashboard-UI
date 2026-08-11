@@ -119,6 +119,15 @@ describe("env", () => {
     expect(env.redisEnabled).toBe(false);
   });
 
+  it("parses optional REDIS_URL", async () => {
+    process.env.APP_SECRET = "test";
+    process.env.DATABASE_URL = ":memory:";
+    process.env.REDIS_URL = "redis://cache:6379/0";
+
+    const { env } = await import("../lib/env");
+    expect(env.redisUrl).toBe("redis://cache:6379/0");
+  });
+
   describe("corsOriginList", () => {
     it("defaults to wildcard in non-production", async () => {
       process.env.APP_SECRET = "test";
@@ -147,14 +156,17 @@ describe("env", () => {
       expect(env.corsOriginList).toEqual(["http://a.com"]);
     });
 
-    it("rejects wildcard in production", async () => {
-      process.env.NODE_ENV = "production";
-      process.env.APP_SECRET = "test";
-      process.env.DATABASE_URL = ":memory:";
-      process.env.CORS_ORIGINS = "*";
+    it.each(["*", "", " , ", "https://example.com, *"])(
+      "rejects non-explicit CORS origins in production (%j)",
+      async origins => {
+        process.env.NODE_ENV = "production";
+        process.env.APP_SECRET = "test";
+        process.env.DATABASE_URL = ":memory:";
+        process.env.CORS_ORIGINS = origins;
 
-      await expect(import("../lib/env")).rejects.toThrow(/\*.*production/i);
-    });
+        await expect(import("../lib/env")).rejects.toThrow(/CORS_ORIGINS must contain explicit origins in production/);
+      }
+    );
 
     it("accepts explicit origin list in production", async () => {
       process.env.NODE_ENV = "production";

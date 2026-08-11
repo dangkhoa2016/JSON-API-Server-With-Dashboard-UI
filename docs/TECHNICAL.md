@@ -56,7 +56,7 @@ bin/ → vite.config.ts (dev) or node dist/boot.js (production)
          ├── api/lib/env.ts          — Load .env, validate with Zod schema
          │                            (rejects wildcard CORS in production)
          ├── api/lib/redis.ts        — Connect to Redis (if enabled)
-         ├── api/lib/ratelimit.ts   — Initialize rate limiter (Redis or in-memory)
+         ├── api/lib/ratelimit/index.ts   — Initialize rate limiter (Redis or in-memory)
          ├── api/lib/adminAuth.ts    — Initialize session store
          ├── db/schema.ts            — Drizzle schema definitions
          └── api/router.ts           — Build tRPC router
@@ -64,7 +64,7 @@ bin/ → vite.config.ts (dev) or node dist/boot.js (production)
          Hono Server (api/boot.ts)
            ├── CORS middleware (explicit origins required in production)
            ├── Body size limiter (50 MB — stream-enforced with unreadable body detection)
-           ├── Rate limiter middleware (/api/* — INCR+PEXPIRE Lua / in-memory LRU)
+           ├── Rate limiter middleware (/api/* — atomic Lua counting and blocking / in-memory LRU)
            ├── tRPC handler (/api/trpc/*)
            ├── REST compatibility routes (/api/:resource)
            ├── Admin REST routes (/api/admin/...)
@@ -148,17 +148,18 @@ The context is injected into every tRPC procedure via the `createContext` callba
 
 ### Rate Limiter
 
-`api/lib/ratelimit/index.ts` implements a three-tier fallback:
+`api/lib/ratelimit/index.ts` uses two tiers:
 
-1. **Redis tier** — Atomic Lua script using `INCR` + `PEXPIRE` for window-based counting. Each key is a simple counter with a TTL, avoiding sorted set overhead. The script is called via `redis.eval()` with the ioredis contract. On failure, retries up to 3 times with exponential backoff (100ms, 200ms, 400ms).
-2. **In-memory tier** — LRU map (10k max entries) with periodic cleanup (every 5 min). Progressive block durations escalate: 5m → 20m → 1h on repeated violations. Block duration decays after `BLOCK_DECAY_MULTIPLIER × block duration` of good behavior.
-3. **Allow-all tier** — If both Redis and in-memory are unavailable, passes all requests (fail-open).
+1. **Redis tier** — An atomic Lua script maintains separate counter, block and violation-history keys with TTLs. Requests during an active block do not extend it. On Redis failure, fall back to memory without replaying an ambiguous command.
+2. **In-memory tier** — An LRU map (up to 10,000 entries) with block durations of 5 minutes, 20 minutes and 1 hour. Violation history expires after four hours; `X-RateLimit-Reset` is an absolute Unix timestamp in both tiers.
 
-**Request cost weighting**: Different HTTP methods consume different rate-limit budgets — GET/HEAD=1, POST/PUT/PATCH=2, DELETE=3. This prevents expensive mutations from saturating the window.
+**Request cost weighting**: Different HTTP methods divide the configured request limit by their respective weights — GET/HEAD=1, POST/PUT/PATCH=2, DELETE=3. This prevents expensive mutations from saturating the window.
 
-**Circuit breaker**: Tracks Redis failures; after 3 consecutive failures, opens for 30 seconds, then half-opens. All Redis calls check the breaker first to avoid hammering a downed Redis instance.
+**Circuit breaker**: Tracks Redis failures; after 3 consecutive failures, opens for 30 seconds, then half-opens. Rate-limit checks consult the breaker first to avoid hammering a downed Redis instance.
 
-**Client IP resolution**: `resolveClientIpFromHeaders` in `ipUtils.ts` extracts the client IP from `X-Forwarded-For`, but only trusts IPs in the `TRUSTED_PROXY_CIDRS` environment variable (default: RFC 1918 and loopback ranges). If the immediate peer is not a trusted proxy, its IP is used directly (not the forwarded header). This prevents IP spoofing through untrusted proxies.
+Redis reconnects with backoff capped at five seconds; individual commands have a retry limit and unacknowledged commands are not automatically resent. The in-memory fallback counters are independent of Redis during an outage.
+
+**Client IP resolution**: `resolveClientIpFromHeaders` in `ipUtils.ts` extracts the client IP from `X-Forwarded-For`, but only trusts IPs in the `TRUSTED_PROXY_CIDRS` environment variable (default: loopback only). If the immediate peer is not a trusted proxy, its IP is used directly (not the forwarded header). This prevents IP spoofing through untrusted proxies.
 
 **Login rate limiting**: `adminRouter.ts` implements a separate IP-based throttling for login attempts — 5 attempts per 15-minute window, enforced against the resolved client IP (same proxy-aware resolution as the main rate limiter).
 
@@ -254,5 +255,5 @@ In development, `@hono/vite-dev-server` runs the Hono API server inside the Vite
 | `ADMIN_PASSWORD` | Yes for Docker or production admin seeding | Random password in development | Admin login password. |
 | `DEBUG_SQL`               | No               | `false`                                                 | Log SQL queries                                                                                                                                        |
 | `CORS_ORIGINS`            | Yes (production) | `*`                                                     | Comma-separated allowed CORS origins. Wildcard (`*`) rejected in production — set explicit origins like `http://localhost:5173,https://example.com`    |
-| `TRUSTED_PROXY_CIDRS`     | No               | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | Trusted proxy CIDR ranges for client IP resolution. Only IPs from trusted proxies in `X-Forwarded-For` are used for rate limiting and login throttling |
+| `TRUSTED_PROXY_CIDRS`     | No               | `127.0.0.1,::1` | Trusted proxy CIDR ranges for client IP resolution. Only IPs from trusted proxies in `X-Forwarded-For` are used for rate limiting and login throttling |
 | `SKIP_SEED` | No | `false` | Skip database preparation at Docker startup. Apply the schema separately. |

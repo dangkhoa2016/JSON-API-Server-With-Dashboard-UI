@@ -13,13 +13,13 @@ import {
   resetCircuitBreaker as resetCB,
 } from "./circuitBreaker";
 import { createInMemoryStore, triggerCleanup } from "./memStore";
-import { getClientIp, getRequestCost, normalizeIp, resolveClientIpFromHeaders } from "./ipUtils";
+import { assertionEnabled, getClientIp, getRequestCost, normalizeIp, resolveClientIpFromHeaders } from "./ipUtils";
 import { expandIpv6, createCidrMatcher, isTrustedProxy } from "./cidr";
 
 const DEFAULT_WINDOW_MS = 60 * 1000;
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 const BLOCK_DURATIONS_SEC = [300, 1200, 3600];
-const BLOCK_DECAY_MULTIPLIER = 2;
+const VIOLATION_TTL_MS = 14_400_000;
 
 const memStore = createInMemoryStore();
 
@@ -45,7 +45,13 @@ function checkInMemoryRateLimit(ip: string, max: number, windowMs: number) {
   let entry = memStore.get(ip);
 
   if (!entry || (entry.windowResetAt <= now && entry.blockedUntil <= now && entry.violationResetAt <= now)) {
-    entry = { count: 0, windowResetAt: now + windowMs, blockedUntil: 0, violationCount: 0, violationResetAt: 0 };
+    entry = {
+      count: 0,
+      windowResetAt: now + windowMs,
+      blockedUntil: 0,
+      violationCount: 0,
+      violationResetAt: 0,
+    };
   }
 
   if (entry.blockedUntil > now) {
@@ -70,11 +76,15 @@ function checkInMemoryRateLimit(ip: string, max: number, windowMs: number) {
   let limited = false;
   let resetSeconds: number;
   if (entry.count > max) {
-    entry.violationCount = (entry.violationCount || 0) + 1;
+    if (entry.violationResetAt <= now) {
+      entry.violationCount = 0;
+      entry.violationResetAt = now + VIOLATION_TTL_MS;
+    }
+    entry.violationCount += 1;
     const blockDurationIndex = Math.min(entry.violationCount - 1, BLOCK_DURATIONS_SEC.length - 1);
     const blockSec = BLOCK_DURATIONS_SEC[blockDurationIndex];
     entry.blockedUntil = now + blockSec * 1000;
-    entry.violationResetAt = now + blockSec * 1000 * BLOCK_DECAY_MULTIPLIER;
+    entry.windowResetAt = entry.blockedUntil;
     limited = true;
     resetSeconds = Math.ceil(blockSec);
   } else {
@@ -84,7 +94,7 @@ function checkInMemoryRateLimit(ip: string, max: number, windowMs: number) {
   return {
     count: entry.count,
     remaining: Math.max(0, max - entry.count),
-    reset: Math.floor((entry.blockedUntil || entry.windowResetAt) / 1000),
+    reset: Math.floor((limited ? entry.blockedUntil : entry.windowResetAt) / 1000),
     retryAfter: limited ? resetSeconds : 0,
     limited,
     violationCount: entry.violationCount,
@@ -95,63 +105,76 @@ interface RedisLike {
   eval: (script: string, numkeys: number, ...args: (string | number)[]) => Promise<unknown>;
 }
 
-async function checkRedis(
-  redis: RedisLike,
-  ip: string,
-  max: number,
-  windowSec: number,
-  retryDelayMs: number | null = null
-) {
+async function checkRedis(redis: RedisLike, ip: string, max: number, windowSec: number) {
   checkCircuitBreaker();
 
-  let retries = 0;
-  const maxRetries = 3;
+  try {
+    const countKey = `rl:${ip}`;
+    const luaScript = `
+local countKey = KEYS[1]
+local blockKey = KEYS[2]
+local violationKey = KEYS[3]
+local maxRequests = tonumber(ARGV[1])
+local windowSec = tonumber(ARGV[2])
+local blockDurations = {300, 1200, 3600}
 
-  while (true) {
-    try {
-      const countKey = `rl:${ip}`;
-      const windowMs = windowSec * 1000;
+local blockTTL = redis.call('TTL', blockKey)
+if blockTTL > 0 then
+  local count = tonumber(redis.call('GET', countKey) or 0)
+  return {count, 0, blockTTL, blockTTL, 1}
+end
 
-      const luaScript = `
-        local count = redis.call('INCR', KEYS[1])
-        if count == 1 then
-          redis.call('PEXPIRE', KEYS[1], ARGV[1])
-        end
-        local ttl = redis.call('PTTL', KEYS[1])
-        return {count, ttl}
-      `;
+local count = redis.call('INCR', countKey)
 
-      const raw = await redis.eval(luaScript, 1, countKey, windowMs);
-      if (!Array.isArray(raw) || raw.length !== 2) throw new Error("Invalid Redis rate-limit response");
-      const [newCount, ttlMs] = raw.map(Number);
-      if (!Number.isFinite(newCount) || newCount < 0 || !Number.isFinite(ttlMs) || ttlMs < 0) {
-        throw new Error("Invalid Redis rate-limit response");
-      }
-      const ttl = ttlMs > 0 ? Math.ceil(ttlMs / 1000) : windowSec;
+if count == 1 then
+  redis.call('EXPIRE', countKey, windowSec)
+end
 
-      const limited = newCount > max;
-
-      recordSuccess();
-      return {
-        count: newCount,
-        remaining: Math.max(0, max - newCount),
-        reset: Math.floor(Date.now() / 1000) + ttl,
-        retryAfter: limited ? ttl : 0,
-        limited,
-      };
-    } catch (err) {
-      retries++;
-      recordFailure();
-      if (retries >= maxRetries) {
-        throw new Error("Max retries exceeded", { cause: err });
-      }
-      const delay = retryDelayMs !== null ? retryDelayMs : 100 * Math.pow(2, retries);
-      await new Promise(resolve => setTimeout(resolve, delay));
+if count > maxRequests then
+  local violationCount = redis.call('INCR', violationKey)
+  if violationCount == 1 then
+    redis.call('EXPIRE', violationKey, 14400)  -- 4 hours
+  end
+  local idx = math.min(violationCount - 1, #blockDurations - 1)
+  local blockSec = blockDurations[idx + 1]
+  redis.call('SETEX', blockKey, blockSec, 1)
+  return {count, 0, blockSec, blockSec, 1}
+else
+  local ttl = redis.call('TTL', countKey)
+  if ttl < 0 then
+    ttl = windowSec
+  end
+  return {count, math.max(0, maxRequests - count), ttl, 0, 0}
+end
+`;
+    const raw = await redis.eval(luaScript, 3, countKey, `rl:block:${ip}`, `rl:violation:${ip}`, max, windowSec);
+    if (!Array.isArray(raw) || raw.length !== 5) throw new Error("Invalid Redis rate-limit response");
+    const [count, remaining, ttl, retryAfter, limited] = raw.map(Number);
+    if (
+      ![count, remaining, ttl, retryAfter].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      ![0, 1].includes(limited)
+    ) {
+      throw new Error("Invalid Redis rate-limit response");
     }
+    recordSuccess();
+    return {
+      count,
+      remaining,
+      reset: Math.floor(Date.now() / 1000) + ttl,
+      retryAfter,
+      limited: Boolean(limited),
+    };
+  } catch (err) {
+    // EVAL may already have executed when the connection drops. Never replay it.
+    recordFailure();
+    throw new Error("Redis rate-limit check failed", { cause: err });
   }
 }
 
-function isExemptRoute(path: string, exemptRoutes: string[] = ["/health", "/status", "/favicon.ico"]): boolean {
+function isExemptRoute(
+  path: string,
+  exemptRoutes: string[] = ["/health", "/api/health", "/status", "/favicon.ico"]
+): boolean {
   return exemptRoutes.includes(path);
 }
 
@@ -159,18 +182,16 @@ export function createRateLimiter({
   enabled = true,
   max = 100,
   windowMs = DEFAULT_WINDOW_MS,
-  exemptRoutes = ["/health", "/status", "/favicon.ico"],
+  exemptRoutes = ["/health", "/api/health", "/status", "/favicon.ico"],
   logger = console,
-  retryDelayMs = null,
 }: {
   enabled?: boolean;
   max?: number;
   windowMs?: number;
   exemptRoutes?: string[];
   logger?: typeof console;
-  retryDelayMs?: number | null;
 } = {}) {
-  const windowSec = Math.floor(windowMs / 1000);
+  const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
 
   if (!enabled)
     return async (_c: Context, next: Next) => {
@@ -185,15 +206,23 @@ export function createRateLimiter({
     }
 
     const ip = getClientIp(c, env.trustedProxyCidrs);
+    if (ip === "unknown") {
+      if (assertionEnabled()) {
+        return c.json({ error: "Invalid client IP assertion" }, 403);
+      }
+      logger.warn("Client IP unavailable; skipping shared rate-limit bucket", { path });
+      await next();
+      return;
+    }
     const cost = getRequestCost(c.req.method);
     const effectiveMax = Math.max(1, Math.floor(max / cost));
 
     let info;
     let usingRedis = false;
     try {
-      const redis = getRedis();
+      const redis = await getRedis();
       if (redis) {
-        info = await checkRedis(redis, ip, effectiveMax, windowSec, retryDelayMs);
+        info = await checkRedis(redis, ip, effectiveMax, windowSec);
         usingRedis = true;
       } else {
         info = checkInMemoryRateLimit(ip, effectiveMax, windowMs);
@@ -209,7 +238,11 @@ export function createRateLimiter({
     c.header("X-RateLimit-Store", usingRedis ? "redis" : "memory");
 
     if (info.limited) {
-      logger.warn("Rate limit exceeded", { ip, path, retryAfter: info.retryAfter });
+      logger.warn("Rate limit exceeded", {
+        ip,
+        path,
+        retryAfter: info.retryAfter,
+      });
       c.header("Retry-After", String(info.retryAfter));
       return c.json(
         {
@@ -229,7 +262,11 @@ let configCache: { enabled: boolean; max: number; windowMs: number } | null = nu
 let configCacheTime = 0;
 const CONFIG_CACHE_TTL_MS = 10_000;
 
-async function loadDbConfig(): Promise<{ enabled: boolean; max: number; windowMs: number }> {
+async function loadDbConfig(): Promise<{
+  enabled: boolean;
+  max: number;
+  windowMs: number;
+}> {
   try {
     const db = getDb();
     const rows = await db
@@ -251,16 +288,28 @@ async function loadDbConfig(): Promise<{ enabled: boolean; max: number; windowMs
           : env.rateLimitWindowMs,
     };
   } catch {
-    return { enabled: env.rateLimitEnabled, max: env.rateLimitMaxRequests, windowMs: env.rateLimitWindowMs };
+    return {
+      enabled: env.rateLimitEnabled,
+      max: env.rateLimitMaxRequests,
+      windowMs: env.rateLimitWindowMs,
+    };
   }
 }
 
-function getCachedConfigSync(): { enabled: boolean; max: number; windowMs: number } | null {
+function getCachedConfigSync(): {
+  enabled: boolean;
+  max: number;
+  windowMs: number;
+} | null {
   if (configCache && Date.now() - configCacheTime < CONFIG_CACHE_TTL_MS) return configCache;
   return null;
 }
 
-async function getConfig(): Promise<{ enabled: boolean; max: number; windowMs: number }> {
+export async function getRateLimitConfig(): Promise<{
+  enabled: boolean;
+  max: number;
+  windowMs: number;
+}> {
   const cached = getCachedConfigSync();
   if (cached) return cached;
   configCache = await loadDbConfig();
@@ -269,12 +318,16 @@ async function getConfig(): Promise<{ enabled: boolean; max: number; windowMs: n
 }
 
 export const rateLimitMiddleware = async (c: Context, next: Next) => {
-  const rateLimitConfig = await getConfig();
+  const rateLimitConfig = await getRateLimitConfig();
   if (!rateLimitConfig.enabled) {
     await next();
     return;
   }
-  return createRateLimiter({ enabled: true, max: rateLimitConfig.max, windowMs: rateLimitConfig.windowMs })(c, next);
+  return createRateLimiter({
+    enabled: true,
+    max: rateLimitConfig.max,
+    windowMs: rateLimitConfig.windowMs,
+  })(c, next);
 };
 
 export {

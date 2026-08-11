@@ -26,8 +26,8 @@ describe("redis (disabled)", () => {
     redis = await import("../lib/redis");
   });
 
-  it("getRedis returns null when redis is disabled", () => {
-    expect(redis.getRedis()).toBeNull();
+  it("getRedis returns null when redis is disabled", async () => {
+    expect(await redis.getRedis()).toBeNull();
   });
 
   it("getCache returns null when redis is disabled", async () => {
@@ -88,14 +88,14 @@ describe("redis (enabled)", () => {
 
   it("getRedis creates and returns a client when redis is enabled", async () => {
     const redis = await import("../lib/redis");
-    const client = redis.getRedis();
+    const client = await redis.getRedis();
     expect(client).not.toBeNull();
   });
 
   it("getRedis returns existing client on second call", async () => {
     const redis = await import("../lib/redis");
-    const client1 = redis.getRedis();
-    const client2 = redis.getRedis();
+    const client1 = await redis.getRedis();
+    const client2 = await redis.getRedis();
     expect(client1).toBe(client2);
   });
 

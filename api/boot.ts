@@ -6,7 +6,8 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
 import { env } from "./lib/env";
-import { rateLimitMiddleware } from "./lib/ratelimit";
+import { getRateLimitConfig, rateLimitMiddleware } from "./lib/ratelimit";
+import { getRedisHealth } from "./lib/redis";
 import { toHttpError } from "./lib/httpError";
 import { bodyLimit } from "./lib/bodyLimit";
 import { createRequestLogger } from "./lib/requestLogging";
@@ -88,6 +89,8 @@ app.use("/api/*", rateLimitMiddleware);
 const startTime = Date.now();
 
 app.get("/api/health", async c => {
+  c.header("Cache-Control", "no-store");
+  const [redis, rateLimit] = await Promise.all([getRedisHealth(), getRateLimitConfig()]);
   try {
     const db = getDb();
     await db.run(sql`SELECT 1`);
@@ -96,6 +99,8 @@ app.get("/api/health", async c => {
       timestamp: new Date().toISOString(),
       uptime: Math.floor((Date.now() - startTime) / 1000),
       db: "connected",
+      redis,
+      rateLimit,
     });
   } catch {
     return c.json(
@@ -104,6 +109,8 @@ app.get("/api/health", async c => {
         timestamp: new Date().toISOString(),
         uptime: Math.floor((Date.now() - startTime) / 1000),
         db: "disconnected",
+        redis,
+        rateLimit,
       },
       503
     );
