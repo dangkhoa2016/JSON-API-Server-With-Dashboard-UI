@@ -129,9 +129,9 @@ describe("resolveClientIpFromHeaders", () => {
     expect(result).toBe("unknown");
   });
 
-  it("returns XFF first entry when remoteAddress is empty (untrusted peer, no socket)", () => {
+  it("ignores forwarded headers without a verified peer", () => {
     const result = resolveClientIpFromHeaders("203.0.113.1", "");
-    expect(result).toBe("203.0.113.1");
+    expect(result).toBe("unknown");
   });
 
   it("returns remoteAddress when peer is untrusted", () => {
@@ -142,13 +142,13 @@ describe("resolveClientIpFromHeaders", () => {
   it("returns XFF last entry when behind trusted proxy", () => {
     const result = resolveClientIpFromHeaders(
       "4.3.2.1, 10.0.0.5",
-      "192.168.1.1"
+      "192.168.1.1", ["192.168.0.0/16", "10.0.0.0/8"]
     );
     expect(result).toBe("4.3.2.1");
   });
 
   it("returns XFF first untrusted entry when behind trusted proxy", () => {
-    const result = resolveClientIpFromHeaders("1.2.3.4", "192.168.1.1");
+    const result = resolveClientIpFromHeaders("1.2.3.4", "192.168.1.1", ["192.168.0.0/16"]);
     expect(result).toBe("1.2.3.4");
   });
 });
@@ -166,17 +166,22 @@ describe("isTrustedProxy", () => {
   });
 
   it("returns true for 10.0.0.0/8 range", () => {
-    expect(isTrustedProxy("10.0.0.1")).toBe(true);
-    expect(isTrustedProxy("10.255.255.255")).toBe(true);
+    expect(isTrustedProxy("10.0.0.1", ["10.0.0.0/8"])).toBe(true);
+    expect(isTrustedProxy("10.255.255.255", ["10.0.0.0/8"])).toBe(true);
   });
 
   it("returns true for 172.16.0.0/12 range", () => {
-    expect(isTrustedProxy("172.16.0.1")).toBe(true);
-    expect(isTrustedProxy("172.31.255.255")).toBe(true);
+    expect(isTrustedProxy("172.16.0.1", ["172.16.0.0/12"])).toBe(true);
+    expect(isTrustedProxy("172.31.255.255", ["172.16.0.0/12"])).toBe(true);
   });
 
   it("returns true for 192.168.0.0/16 range", () => {
-    expect(isTrustedProxy("192.168.1.1")).toBe(true);
+    expect(isTrustedProxy("192.168.1.1", ["192.168.0.0/16"])).toBe(true);
+  });
+
+  it("does not trust private network peers by default", () => {
+    expect(isTrustedProxy("10.0.0.1")).toBe(false);
+    expect(resolveClientIpFromHeaders("198.51.100.20", "10.0.0.1")).toBe("10.0.0.1");
   });
 
   it("returns false for public IPs", () => {
@@ -301,7 +306,7 @@ describe("memFallback", () => {
     expect(info3.violationCount).toBe(3);
     expect(info3.retryAfter).toBe(3600);
 
-    vi.advanceTimersByTime(7201000);
+    vi.advanceTimersByTime(14_401_000);
     memFallback("127.0.0.1", 1, 60000);
     const infoFresh = memFallback("127.0.0.1", 1, 60000);
     expect(infoFresh.violationCount).toBe(1);
@@ -439,7 +444,7 @@ describe("createRateLimiter (enabled)", () => {
   it("uses Redis when available", async () => {
     const { getRedis } = await import("../lib/redis");
     vi.mocked(getRedis).mockReturnValue({
-      eval: vi.fn().mockResolvedValue([1, 60000]),
+      eval: vi.fn().mockResolvedValue([1, 99, 60, 0, 0]),
     } as any);
     const mw = createRateLimiter({ enabled: true, max: 100, windowMs: 60000 });
     const c = createMockContext("10.0.0.1");
@@ -483,9 +488,9 @@ describe("getClientIp", () => {
     expect(getClientIp(c)).toBe("203.0.113.1");
   });
 
-  it("uses XFF when remoteAddress is unknown and untrusted", () => {
-    const c = createMockContext("203.0.113.5, 10.0.0.1");
-    expect(getClientIp(c)).toBe("203.0.113.5");
+  it("ignores XFF from an untrusted private network peer", () => {
+    const c = createMockContext("203.0.113.5, 10.0.0.1", {remoteAddr: "10.0.0.1"});
+    expect(getClientIp(c)).toBe("10.0.0.1");
   });
 
   it("returns unknown when no remoteAddress and no XFF", () => {
@@ -528,14 +533,24 @@ describe("getClientIp", () => {
     const c = createMockContext("198.51.100.20, 10.0.0.3", {
       remoteAddr: "10.0.0.4",
     });
-    expect(getClientIp(c)).toBe("198.51.100.20");
+    expect(getClientIp(c, ["10.0.0.0/8"])).toBe("198.51.100.20");
+  });
+
+  it("falls back to the first trusted forwarded hop when every hop is trusted", () => {
+    const c = createMockContext("10.0.0.2, 10.0.0.3", { remoteAddr: "10.0.0.4" });
+    expect(getClientIp(c, ["10.0.0.0/8"])).toBe("10.0.0.2");
+  });
+
+  it("falls back to a trusted peer when no forwarded address is valid", () => {
+    const c = createMockContext("invalid", { remoteAddr: "127.0.0.1" });
+    expect(getClientIp(c)).toBe("127.0.0.1");
   });
 
   it("skips multiple trusted proxies in XFF chain", () => {
     const c = createMockContext("198.51.100.20, 10.0.0.3, 10.0.0.1", {
       remoteAddr: "10.0.0.4",
     });
-    expect(getClientIp(c)).toBe("198.51.100.20");
+    expect(getClientIp(c, ["10.0.0.0/8"])).toBe("198.51.100.20");
   });
 });
 
@@ -637,6 +652,10 @@ describe("createCidrMatcher", () => {
     expect(() => createCidrMatcher("gg::1/128")).toThrow("Invalid IPv6 address");
   });
 
+  it("rejects an IPv6 test address for an IPv4 CIDR", () => {
+    expect(createCidrMatcher("192.168.0.0/16")("2001:db8::1")).toBe(false);
+  });
+
   it("uses default /32 mask for IPv4 CIDR without prefix", () => {
     const matcher = createCidrMatcher("192.168.1.1");
     expect(matcher("192.168.1.1")).toBe(true);
@@ -707,9 +726,9 @@ describe("getCircuitBreaker", () => {
 describe("checkRedis", () => {
   it("uses Redis pipeline for rate limiting", async () => {
     const mockRedis = {
-      eval: vi.fn().mockResolvedValue([1, 60000]),
+      eval: vi.fn().mockResolvedValue([1, 99, 60, 0, 0]),
     };
-    const result = await checkRedis(mockRedis as any, "10.0.0.1", 100, 60, 0);
+    const result = await checkRedis(mockRedis as any, "10.0.0.1", 100, 60);
     expect(result.count).toBe(1);
     expect(result.remaining).toBe(99);
     expect(result.limited).toBe(false);
@@ -717,30 +736,30 @@ describe("checkRedis", () => {
 
   it("increments count when key exists", async () => {
     const mockRedis = {
-      eval: vi.fn().mockResolvedValue([6, 60000]),
+      eval: vi.fn().mockResolvedValue([6, 94, 60, 0, 0]),
     };
-    const result = await checkRedis(mockRedis as any, "10.0.0.2", 100, 60, 0);
+    const result = await checkRedis(mockRedis as any, "10.0.0.2", 100, 60);
     expect(result.count).toBe(6);
     expect(result.remaining).toBe(94);
   });
 
   it("marks as limited when count exceeds max", async () => {
     const mockRedis = {
-      eval: vi.fn().mockResolvedValue([101, 60000]),
+      eval: vi.fn().mockResolvedValue([101, 0, 300, 300, 1]),
     };
-    const result = await checkRedis(mockRedis as any, "10.0.0.3", 100, 60, 0);
+    const result = await checkRedis(mockRedis as any, "10.0.0.3", 100, 60);
     expect(result.limited).toBe(true);
   });
 
-  it("retries on Redis errors and falls back", async () => {
+  it("does not replay failed Redis requests", async () => {
     const mockRedis = {
       eval: vi.fn(() => {
         throw new Error("Redis connection failed");
       }),
     };
     await expect(
-      checkRedis(mockRedis as any, "10.0.0.4", 100, 60, 0)
-    ).rejects.toThrow("Max retries exceeded");
+      checkRedis(mockRedis as any, "10.0.0.4", 100, 60)
+    ).rejects.toThrow("Redis rate-limit check failed");
   });
 
   it("recovers from circuit breaker open state", async () => {
@@ -749,9 +768,9 @@ describe("checkRedis", () => {
     cb.lastFailure = Date.now() - 60000;
     cb.resetTimeout = 30000;
     const mockRedis = {
-      eval: vi.fn().mockResolvedValue([1, 60000]),
+      eval: vi.fn().mockResolvedValue([1, 99, 60, 0, 0]),
     };
-    const result = await checkRedis(mockRedis as any, "10.0.0.5", 100, 60, 0);
+    const result = await checkRedis(mockRedis as any, "10.0.0.5", 100, 60);
     expect(result.count).toBe(1);
     expect(cb.isOpen).toBe(false);
   });
@@ -765,17 +784,15 @@ describe("checkRedis", () => {
       eval: vi.fn(),
     };
     await expect(
-      checkRedis(mockRedis as any, "10.0.0.6", 100, 60, 0)
+      checkRedis(mockRedis as any, "10.0.0.6", 100, 60)
     ).rejects.toThrow("Circuit breaker open");
   });
 
-  it("uses windowSec when retryDelayMs is null or zero", async () => {
-    for (const retryDelayMs of [null, 0]) {
-      const redis = { eval: vi.fn().mockResolvedValue([1, 60000]) } as any;
-      const result = await checkRedis(redis, "10.0.0.7", 100, 60, retryDelayMs);
-      expect(result.count).toBe(1);
-      expect(result.reset).toBe(Math.floor(Date.now() / 1000) + 60);
-    }
+  it("returns an absolute reset timestamp", async () => {
+    const redis = { eval: vi.fn().mockResolvedValue([1, 99, 60, 0, 0]) } as any;
+    const result = await checkRedis(redis, "10.0.0.7", 100, 60);
+    expect(result.count).toBe(1);
+    expect(result.reset).toBe(Math.floor(Date.now() / 1000) + 60);
   });
 });
 

@@ -60,60 +60,63 @@ describe("Rate Limiter Middleware - Redis mode", () => {
 
   describe("checkRedis", () => {
     it("should call redis.eval with ioredis Lua eval signature", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([1, 60000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([1, 99, 60, 0, 0]);
       await checkRedis(mockRedisInstance, '203.0.113.1', 100, 60);
       expect(mockRedisInstance.eval).toHaveBeenCalledWith(
         expect.stringContaining("INCR"),
-        1,
+        3,
         "rl:203.0.113.1",
-        60_000,
+        "rl:block:203.0.113.1",
+        "rl:violation:203.0.113.1",
+        100,
+        60,
       );
     });
 
     it("should throw on malformed Lua response", async () => {
       mockRedisInstance.eval.mockResolvedValueOnce(null);
       await expect(
-        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60, 1)
-      ).rejects.toThrow("Max retries exceeded");
+        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60)
+      ).rejects.toThrow("Redis rate-limit check failed");
     });
 
     it("should throw on Lua response with wrong length", async () => {
       mockRedisInstance.eval.mockResolvedValueOnce([1]);
       await expect(
-        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60, 1)
-      ).rejects.toThrow("Max retries exceeded");
+        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60)
+      ).rejects.toThrow("Redis rate-limit check failed");
     });
 
     it("should throw on non-finite Redis response values", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([NaN, 60000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([NaN, 99, 60, 0, 0]);
       await expect(
-        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60, 1)
-      ).rejects.toThrow("Max retries exceeded");
+        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60)
+      ).rejects.toThrow("Redis rate-limit check failed");
     });
 
     it("should throw on negative Redis response values", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([-1, -1]);
+      mockRedisInstance.eval.mockResolvedValueOnce([-1, 0, -1, 0, 0]);
       await expect(
-        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60, 1)
-      ).rejects.toThrow("Max retries exceeded");
+        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60)
+      ).rejects.toThrow("Redis rate-limit check failed");
     });
 
-    it("should handle zero TTL by using windowSec", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([1, 0]);
-      const info = await checkRedis(mockRedisInstance, '127.0.0.1', 100, 60, 3);
+    it("should handle zero TTL as the current time", async () => {
+      mockRedisInstance.eval.mockResolvedValueOnce([1, 99, 0, 0, 0]);
+      const info = await checkRedis(mockRedisInstance, '127.0.0.1', 100, 60);
       expect(info.count).toBe(1);
       expect(info.reset).toBeGreaterThan(0);
     });
 
-    it("should use PEXPIRE TTL on first hit", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([1, 60000]);
-      const info = await checkRedis(mockRedisInstance, '127.0.0.1', 100, 60, 1);
+    it("should use Lua TTL on first hit", async () => {
+      mockRedisInstance.eval.mockResolvedValueOnce([1, 99, 60, 0, 0]);
+      const info = await checkRedis(mockRedisInstance, '127.0.0.1', 100, 60);
       expect(info.count).toBe(1);
       expect(info.reset).toBe(Math.floor(Date.now() / 1000) + 60);
     });
 
     it("should return info when not rate limited", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([1, 60000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([1, 99, 60, 0, 0]);
       const info = await checkRedis(mockRedisInstance, '127.0.0.1', 100, 60);
       expect(info.count).toBe(1);
       expect(info.remaining).toBe(99);
@@ -121,7 +124,7 @@ describe("Rate Limiter Middleware - Redis mode", () => {
     });
 
     it("should return info when rate limited", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([101, 300000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([101, 0, 300, 300, 1]);
       const info = await checkRedis(mockRedisInstance, '127.0.0.1', 100, 60);
       expect(info.limited).toBe(true);
       expect(info.retryAfter).toBe(300);
@@ -141,7 +144,7 @@ describe("Rate Limiter Middleware - Redis mode", () => {
       cb.isOpen = true;
       cb.lastFailure = Date.now() - 60000;
       cb.failureCount = 5;
-      mockRedisInstance.eval.mockResolvedValueOnce([1, 60000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([1, 99, 60, 0, 0]);
       const info = await checkRedis(mockRedisInstance, '127.0.0.1', 100, 60);
       expect(cb.isOpen).toBe(false);
       expect(cb.failureCount).toBe(0);
@@ -151,33 +154,28 @@ describe("Rate Limiter Middleware - Redis mode", () => {
     it("should reset failure count on success", async () => {
       const cb = getCircuitBreaker();
       cb.failureCount = 2;
-      mockRedisInstance.eval.mockResolvedValueOnce([1, 60000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([1, 99, 60, 0, 0]);
       await checkRedis(mockRedisInstance, '127.0.0.1', 100, 60);
       expect(cb.failureCount).toBe(0);
     });
 
-    it("should throw after max retries", async () => {
+    it("should not replay after an ambiguous Redis failure", async () => {
       mockRedisInstance.eval.mockRejectedValue(new Error('Permanent error'));
       await expect(
-        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60, 1)
-      ).rejects.toThrow(/Max retries exceeded/);
+        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60)
+      ).rejects.toThrow(/Redis rate-limit check failed/);
+      expect(mockRedisInstance.eval).toHaveBeenCalledTimes(1);
     });
 
     it("should open circuit breaker after 3 failures", async () => {
       mockRedisInstance.eval.mockRejectedValue(new Error('err'));
-      try {
-        await checkRedis(mockRedisInstance, '127.0.0.1', 100, 60, 1);
-      } catch { /* expected */ }
+      for (let i = 0; i < 3; i++) {
+        await expect(checkRedis(mockRedisInstance, '127.0.0.1', 100, 60)).rejects.toThrow('Redis rate-limit check failed');
+      }
+      expect(mockRedisInstance.eval).toHaveBeenCalledTimes(3);
       const cb = getCircuitBreaker();
       expect(cb.isOpen).toBe(true);
       expect(cb.failureCount).toBe(3);
-    });
-
-    it("should use exponential backoff when retryDelayMs is not provided", async () => {
-      mockRedisInstance.eval.mockRejectedValue(new Error('err'));
-      await expect(
-        checkRedis(mockRedisInstance, '127.0.0.1', 100, 60)
-      ).rejects.toThrow(/Max retries exceeded/);
     });
 
     it("handles concurrent requests atomically", async () => {
@@ -187,7 +185,7 @@ describe("Rate Limiter Middleware - Redis mode", () => {
       let callCount = 0;
       mockRedisInstance.eval = vi.fn().mockImplementation(() => {
         callCount++;
-        return [callCount, 60000];
+        return [callCount, Math.max(0, max - callCount), callCount > max ? 300 : 60, callCount > max ? 300 : 0, Number(callCount > max)];
       });
 
       const promises = Array.from({ length: concurrent }, () =>
@@ -207,7 +205,7 @@ describe("Rate Limiter Middleware - Redis mode", () => {
 
   describe("createRateLimiter with Redis", () => {
     it("should allow first request under limit", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([1, 60000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([1, 99, 60, 0, 0]);
       const limiter = createRateLimiter({ max: 100 });
       const c = createMockContext("1.1.1.1");
       const next = vi.fn();
@@ -217,7 +215,7 @@ describe("Rate Limiter Middleware - Redis mode", () => {
     });
 
     it("should allow request under limit", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([2, 55000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([2, 1, 55, 0, 0]);
       const limiter = createRateLimiter({ max: 3 });
       const c = createMockContext("2.2.2.2");
       const next = vi.fn();
@@ -227,7 +225,7 @@ describe("Rate Limiter Middleware - Redis mode", () => {
     });
 
     it("should reject request exceeding rate limit", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([4, 300000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([4, 0, 300, 300, 1]);
       const limiter = createRateLimiter({ max: 3 });
       const c = createMockContext("3.3.3.3");
       const next = vi.fn();
@@ -240,7 +238,7 @@ describe("Rate Limiter Middleware - Redis mode", () => {
     });
 
     it("should set X-RateLimit-Store to redis", async () => {
-      mockRedisInstance.eval.mockResolvedValueOnce([1, 60000]);
+      mockRedisInstance.eval.mockResolvedValueOnce([1, 99, 60, 0, 0]);
       const limiter = createRateLimiter();
       const c = createMockContext("4.4.4.4");
       await limiter(c, vi.fn());
@@ -250,18 +248,18 @@ describe("Rate Limiter Middleware - Redis mode", () => {
     it("should fall back to memory on Redis error", async () => {
       mockRedisInstance.eval.mockRejectedValue(new Error('Redis down'));
       const logger = { warn: vi.fn(), error: vi.fn() };
-      const limiter = createRateLimiter({ max: 100, logger: logger as any, retryDelayMs: 1 });
+      const limiter = createRateLimiter({ max: 100, logger: logger as any });
       const c = createMockContext("5.5.5.5");
       const next = vi.fn();
       await limiter(c, next);
-      expect(logger.error).toHaveBeenCalledWith('Redis error, falling back to memory', 'Max retries exceeded');
+      expect(logger.error).toHaveBeenCalledWith('Redis error, falling back to memory', 'Redis rate-limit check failed');
       expect(c.header).toHaveBeenCalledWith("X-RateLimit-Remaining", "99");
       expect(next).toHaveBeenCalledTimes(1);
     });
 
     it("should hit rate limit in fallback after repeated Redis errors", async () => {
       mockRedisInstance.eval.mockRejectedValue(new Error('Redis error'));
-      const limiter = createRateLimiter({ max: 2, retryDelayMs: 1 });
+      const limiter = createRateLimiter({ max: 2 });
 
       const makeReq = async () => {
         const c = createMockContext("6.6.6.6");
@@ -289,7 +287,7 @@ describe("Rate Limiter Middleware - Redis mode", () => {
 
   it("accepts an eval-only Redis dependency", async () => {
     const redis = {
-      eval: vi.fn().mockResolvedValueOnce([1, 60_000]),
+      eval: vi.fn().mockResolvedValueOnce([1, 9, 60, 0, 0]),
     };
 
     const result = await checkRedis(redis, "203.0.113.10", 10, 60);

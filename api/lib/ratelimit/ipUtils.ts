@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { isIP } from "node:net";
 import { isTrustedProxy } from "./cidr";
 
 const REQUEST_COST: Record<string, number> = {
@@ -22,11 +23,9 @@ export function resolveClientIpFromHeaders(
   trustedCidrs?: string[],
 ): string {
   const remote = normalizeIp(remoteAddress || '');
-  const ips = (xff || '').split(',').map(ip => normalizeIp(ip.trim())).filter(ip => ip && ip !== 'unknown');
+  const ips = (xff || '').split(',').map(ip => normalizeIp(ip.trim())).filter(ip => isIP(ip) !== 0);
 
-  if (remote === 'unknown') {
-    return ips[0] || 'unknown';
-  }
+  if (!isIP(remote)) return 'unknown';
 
   if (!isTrustedProxy(remote, trustedCidrs)) {
     return remote;
@@ -38,7 +37,7 @@ export function resolveClientIpFromHeaders(
     }
   }
 
-  return ips[ips.length - 1] || remote;
+  return ips[0] || remote;
 }
 
 export function getClientIp(c: Context, trustedCidrs?: string[]): string {

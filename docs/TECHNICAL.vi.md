@@ -56,7 +56,7 @@ bin/ → vite.config.ts (dev) hoặc node dist/boot.js (production)
          ├── api/lib/env.ts          — Tải .env, xác thực với schema Zod
          │                            (từ chối wildcard CORS trong production)
          ├── api/lib/redis.ts        — Kết nối Redis (nếu được bật)
-         ├── api/lib/ratelimit.ts   — Khởi tạo rate limiter (Redis hoặc in-memory)
+         ├── api/lib/ratelimit/index.ts   — Khởi tạo rate limiter (Redis hoặc in-memory)
          ├── api/lib/adminAuth.ts    — Khởi tạo session store
          ├── db/schema.ts            — Định nghĩa schema Drizzle
          └── api/router.ts           — Xây dựng tRPC router
@@ -64,7 +64,7 @@ bin/ → vite.config.ts (dev) hoặc node dist/boot.js (production)
          Hono Server (api/boot.ts)
            ├── CORS middleware (cần origin cụ thể trong production)
            ├── Body size limiter (50 MB — stream với phát hiện body không đọc được)
-           ├── Rate limiter middleware (/api/* — INCR+PEXPIRE Lua / in-memory LRU)
+           ├── Rate limiter middleware (/api/* — atomic Lua counting and blocking / in-memory LRU)
            ├── tRPC handler (/api/trpc/*)
            ├── REST compatibility routes (/api/:resource)
            ├── Admin REST routes (/api/admin/...)
@@ -148,17 +148,18 @@ Context được inject vào mọi thủ tục tRPC qua callback `createContext`
 
 ### Rate Limiter
 
-`api/lib/ratelimit/index.ts` triển khai dự phòng ba tầng:
+`api/lib/ratelimit/index.ts` dùng hai tầng:
 
-1. **Tầng Redis** — Lua script nguyên tử dùng `INCR` + `PEXPIRE` để đếm theo cửa sổ. Mỗi key là một bộ đếm đơn giản với TTL, tránh overhead của sorted set. Script được gọi qua `redis.eval()` với hợp đồng ioredis. Khi thất bại, thử lại tối đa 3 lần với exponential backoff (100ms, 200ms, 400ms).
-2. **Tầng in-memory** — Map LRU (tối đa 10k mục) với dọn dẹp định kỳ (mỗi 5 phút). Thời gian chặn tăng dần: 5p → 20p → 1g cho các vi phạm liên tiếp. Thời gian chặn giảm dần sau `BLOCK_DECAY_MULTIPLIER × thời gian chặn` hành vi tốt.
-3. **Tầng cho phép tất cả** — Nếu cả Redis và in-memory đều không khả dụng, cho phép tất cả request (fail-open).
+1. **Tầng Redis** — Lua script nguyên tử quản lý bộ đếm, thời gian chặn và lịch sử vi phạm bằng ba key có TTL. Request trong lần chặn đang hiệu lực không kéo dài thời gian chặn. Khi Redis lỗi, chuyển sang bộ nhớ mà không gửi lại lệnh có kết quả không xác định.
+2. **Tầng in-memory** — Map LRU (tối đa 10.000 mục) với thời gian chặn 5 phút, 20 phút và 1 giờ. Lịch sử vi phạm có thời hạn 4 giờ; `X-RateLimit-Reset` là Unix timestamp tuyệt đối ở cả hai tầng.
 
-**Trọng số request**: Các phương thức HTTP khác nhau tiêu thụ ngân sách rate-limit khác nhau — GET/HEAD=1, POST/PUT/PATCH=2, DELETE=3. Điều này ngăn các mutation tốn kém làm bão hòa cửa sổ.
+**Trọng số request**: Các phương thức HTTP chia giới hạn request đã cấu hình theo trọng số tương ứng — GET/HEAD=1, POST/PUT/PATCH=2, DELETE=3. Điều này ngăn các mutation tốn kém làm bão hòa cửa sổ.
 
-**Circuit breaker**: Theo dõi lỗi Redis; sau 3 lần lỗi liên tiếp, mở trong 30 giây, sau đó nửa mở. Tất cả lệnh gọi Redis đều kiểm tra breaker trước để tránh tấn công Redis đã gặp sự cố.
+**Circuit breaker**: Theo dõi lỗi Redis; sau 3 lần lỗi liên tiếp, mở trong 30 giây, sau đó nửa mở. Các lần kiểm tra rate-limit đều kiểm tra breaker trước để tránh tấn công Redis đã gặp sự cố.
 
-**Phân giải IP client**: `resolveClientIpFromHeaders` trong `ipUtils.ts` trích xuất IP client từ `X-Forwarded-For`, nhưng chỉ tin tưởng IP trong biến môi trường `TRUSTED_PROXY_CIDRS` (mặc định: dải RFC 1918 và loopback). Nếu peer trực tiếp không phải là proxy đáng tin cậy, IP của nó được dùng trực tiếp (không dùng header forwarded). Điều này ngăn giả mạo IP qua proxy không đáng tin cậy.
+Redis tự kết nối lại với backoff giới hạn tối đa 5 giây; từng lệnh có giới hạn retry và lệnh chưa nhận phản hồi không tự gửi lại. Bộ đếm dự phòng trong bộ nhớ độc lập với Redis trong thời gian gián đoạn.
+
+**Phân giải IP client**: `resolveClientIpFromHeaders` trong `ipUtils.ts` trích xuất IP client từ `X-Forwarded-For`, nhưng chỉ tin tưởng IP trong biến môi trường `TRUSTED_PROXY_CIDRS` (mặc định: chỉ loopback). Nếu peer trực tiếp không phải là proxy đáng tin cậy, IP của nó được dùng trực tiếp (không dùng header forwarded). Điều này ngăn giả mạo IP qua proxy không đáng tin cậy.
 
 **Giới hạn đăng nhập**: `adminRouter.ts` triển khai giới hạn IP riêng cho đăng nhập — 5 lần thử trong 15 phút, áp dụng với IP client đã phân giải (cùng cơ chế proxy-aware như rate limiter chính).
 
@@ -254,5 +255,5 @@ Trong môi trường phát triển, `@hono/vite-dev-server` chạy Hono API serv
 | `ADMIN_PASSWORD` | Có khi chạy Docker hoặc nạp tài khoản production | Mật khẩu ngẫu nhiên khi phát triển | Mật khẩu đăng nhập quản trị. |
 | `DEBUG_SQL`               | Không           | `false`                                                 | Ghi log câu lệnh SQL                                                                                                                                               |
 | `CORS_ORIGINS`            | Có (production) | `*`                                                     | Các origin CORS được phép, phân tách bằng dấu phẩy. Wildcard (`*`) bị từ chối trong production — đặt origin cụ thể như `http://localhost:5173,https://example.com` |
-| `TRUSTED_PROXY_CIDRS`     | Không           | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | Dải CIDR proxy đáng tin cậy để phân giải IP client. Chỉ IP từ proxy đáng tin cậy trong `X-Forwarded-For` mới được dùng cho rate limiting và login throttling       |
+| `TRUSTED_PROXY_CIDRS`     | Không           | `127.0.0.1,::1` | Dải CIDR proxy đáng tin cậy để phân giải IP client. Chỉ IP từ proxy đáng tin cậy trong `X-Forwarded-For` mới được dùng cho rate limiting và login throttling       |
 | `SKIP_SEED` | Không | `false` | Bỏ qua bước chuẩn bị khi khởi động Docker. Cần chuẩn bị schema trước. |

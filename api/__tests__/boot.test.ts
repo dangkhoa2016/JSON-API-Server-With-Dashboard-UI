@@ -764,7 +764,7 @@ describe("body size limit", () => {
   });
 
   describe("contextClientIp", () => {
-    const trustedPeer = "10.0.0.4";
+    const trustedPeer = "127.0.0.1";
     const untrustedPeer = "203.0.113.10";
     const firstClient = "198.51.100.20";
     const secondClient = "198.51.100.21";
