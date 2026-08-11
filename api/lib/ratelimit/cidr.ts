@@ -57,7 +57,7 @@ export function createCidrMatcher(cidr: string): (testIp: string) => boolean {
 
 export function isTrustedProxy(ip: string | null | undefined, trustedCidrs?: string[]): boolean {
   if (!ip || ip === "unknown") return false;
-  const cidrs = trustedCidrs ?? ["127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
+  const cidrs = trustedCidrs ?? ["127.0.0.1", "::1"];
   return cidrs.some(cidr => {
     try {
       if (!cidr.includes("/")) return ip === cidr;

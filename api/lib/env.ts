@@ -29,7 +29,10 @@ function optionalBool(name: string, defaultValue: boolean): boolean {
 }
 
 export const env = {
-  appSecret: requiredInProduction("APP_SECRET", crypto.randomBytes(32).toString("hex")),
+  appSecret: requiredInProduction(
+    "APP_SECRET",
+    crypto.randomBytes(32).toString("hex")
+  ),
   isProduction: process.env.NODE_ENV === "production",
   databaseUrl: requiredInProduction("DATABASE_URL", DEFAULT_DATABASE_URL),
   // Redis config
@@ -38,6 +41,7 @@ export const env = {
   redisPassword: optional("REDIS_PASSWORD", ""),
   redisDb: optionalInt("REDIS_DB", 0),
   redisEnabled: optionalBool("REDIS_ENABLED", false),
+  redisUrl: optional("REDIS_URL", ""),
   // Rate limit config
   rateLimitEnabled: optionalBool("RATE_LIMIT_ENABLED", true),
   rateLimitWindowMs: optionalInt("RATE_LIMIT_WINDOW_MS", 60000),
@@ -51,23 +55,28 @@ export const env = {
   // Security
   corsOrigins: optional("CORS_ORIGINS", "*"),
   corsOriginList: (() => {
-    const raw = optional("CORS_ORIGINS", "*");
-    if (process.env.NODE_ENV === "production" && raw === "*") {
+    const list = optional("CORS_ORIGINS", "*")
+      .split(",")
+      .map(origin => origin.trim())
+      .filter(Boolean);
+    if (
+      process.env.NODE_ENV === "production" &&
+      (list.length === 0 || list.includes("*"))
+    ) {
       throw new Error(
-        'CORS_ORIGINS cannot be "*" in production. ' +
-        "Set explicit origins like " +
-        '"https://example.com,https://admin.example.com" ' +
-        'or "http://localhost:5173,http://localhost:4173" for development.',
+        "CORS_ORIGINS must contain explicit origins in production. " +
+          "Set explicit origins like " +
+          '"https://example.com,https://admin.example.com" ' +
+          'or "http://localhost:5173,http://localhost:4173" for development.'
       );
     }
-    const list = raw
-      .split(",")
-      .map((s: string) => s.trim())
-      .filter(Boolean);
     const unique = [...new Set(list)];
     return unique.length === 1 && unique[0] === "*" ? "*" : unique;
   })(),
-  trustedProxyCidrs: optional("TRUSTED_PROXY_CIDRS", "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")
+  trustedProxyCidrs: optional(
+    "TRUSTED_PROXY_CIDRS",
+    "127.0.0.1,::1"
+  )
     .split(",")
     .map((s: string) => s.trim())
     .filter(Boolean),
