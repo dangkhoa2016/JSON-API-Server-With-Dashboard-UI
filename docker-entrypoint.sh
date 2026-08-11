@@ -17,9 +17,12 @@ mkdir -p /app/data
 
 if [ "${SKIP_SEED:-false}" != "true" ] && [ ! -f /app/data/.seeded ]; then
   echo "Running database preparation..."
-  yarn db:prepare
+  node dist/db/prepare.js
   touch /app/data/.seeded
   echo "Database preparation complete."
 fi
 
+if [ "${LOCAL_REDIS_ENABLED:-false}" != false ] && [ "${REDIS_ENABLED:-true}" != false ]; then
+  exec docker-redis-run.sh "$@"
+fi
 exec "$@"

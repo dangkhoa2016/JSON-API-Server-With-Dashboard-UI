@@ -61,6 +61,16 @@ export const settingDefs = [
     isPublic: true,
   },
   {
+    key: "REDIS_URL",
+    type: "string",
+    defaultValue: "",
+    label: "Redis URL",
+    description:
+      "Redis connection URL (redis://user:pass@host:port/db). Leave empty to build from host/port/password/db.",
+    group: "redis",
+    isPublic: false,
+  },
+  {
     key: "RATE_LIMIT_ENABLED",
     type: "boolean",
     defaultValue: true,

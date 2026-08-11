@@ -17,11 +17,12 @@ services:
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       - CORS_ORIGINS=${CORS_ORIGINS:?CORS_ORIGINS is required}
       - NODE_ENV=production
+      - PORT=3000
       - DEBUG_SQL=false
       - RATE_LIMIT_ENABLED=true
       - RATE_LIMIT_MAX_REQUESTS=100
       - RATE_LIMIT_WINDOW_MS=60000
-      - REDIS_ENABLED=false
+      - REDIS_ENABLED=${REDIS_ENABLED:-true}
       - SKIP_SEED=${SKIP_SEED:-false}
     volumes:
       - app-data:/app/data

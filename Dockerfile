@@ -13,7 +13,7 @@ RUN yarn build
 FROM node:26-alpine
 WORKDIR /app
 
-RUN apk add --no-cache tini && \
+RUN apk add --no-cache tini redis && \
     addgroup -S app && \
     adduser -S app app
 
@@ -32,9 +32,16 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 RUN mkdir -p /app/data && chown -R app:app /app
 
+COPY docker-redis-run.sh /usr/local/bin/docker-redis-run.sh
+RUN chmod +x /usr/local/bin/docker-redis-run.sh
+
 USER app
 
 ENV PORT=3000
+ENV RATE_LIMIT_ENABLED=true
+ENV REDIS_ENABLED=true
+ENV REDIS_HOST=127.0.0.1
+ENV LOCAL_REDIS_ENABLED=true
 
 EXPOSE 3000
 

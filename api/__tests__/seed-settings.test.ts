@@ -146,6 +146,20 @@ describe("seedSettings", () => {
     expect(rows[0].value).toBe("first-value");
   });
 
+  it("seeds REDIS_URL with empty default when env unset", async () => {
+    delete process.env.REDIS_URL;
+    const db = getDb();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await seedSettings(db);
+
+    const rows = (await db.all(sql`SELECT * FROM settings WHERE key = 'REDIS_URL'`)) as any[];
+    expect(rows.length).toBe(1);
+    expect(rows[0].value).toBe("");
+
+    logSpy.mockRestore();
+  });
+
   it("has correct settingDefs structure", async () => {
     const { settingDefs } = await import("@db/seed-settings");
 

@@ -8,6 +8,7 @@ import * as schema from "../db/schema";
 import { replaceSeedData } from "../db/seed-data";
 import type { SeedDb } from "../db/config";
 import { createSession, getSessionToken, verifySession } from "./lib/adminAuth";
+import { validateRedisUrl } from "@db/redis-url";
 const ALLOWED_RESET_KEYS = new Set([
   "ADMIN_USERNAME",
   "ADMIN_PASSWORD_HASH",
@@ -27,20 +28,26 @@ const ALLOWED_RESET_KEYS = new Set([
   "CACHE_ENABLED",
 ]);
 
-const SENSITIVE_KEYS = new Set(["ADMIN_PASSWORD_HASH", "APP_SECRET", "REDIS_PASSWORD"]);
+const SENSITIVE_KEYS = new Set(["ADMIN_PASSWORD_HASH", "APP_SECRET", "REDIS_PASSWORD", "REDIS_URL"]);
 
 const LOGIN_ATTEMPTS = new Map<string, { count: number; resetAt: number }>();
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 let pruneTimer: ReturnType<typeof setInterval> | undefined;
 
-function checkLoginRateLimit(ip: string | undefined): { allowed: boolean; retryAfter?: number } {
+function checkLoginRateLimit(ip: string | undefined): {
+  allowed: boolean;
+  retryAfter?: number;
+} {
   if (!ip) return { allowed: true };
   const now = Date.now();
   const entry = LOGIN_ATTEMPTS.get(ip);
   if (!entry || entry.resetAt <= now) return { allowed: true };
   if (entry.count >= LOGIN_MAX_ATTEMPTS) {
-    return { allowed: false, retryAfter: Math.ceil((entry.resetAt - now) / 1000) };
+    return {
+      allowed: false,
+      retryAfter: Math.ceil((entry.resetAt - now) / 1000),
+    };
   }
   return { allowed: true };
 }
@@ -104,7 +111,10 @@ export const adminRouter = createRouter({
       .mutation(async ({ input, ctx }) => {
         const rateCheck = checkLoginRateLimit(ctx.clientIp);
         if (!rateCheck.allowed) {
-          return { ok: false, message: `Too many login attempts. Try again in ${rateCheck.retryAfter}s.` };
+          return {
+            ok: false,
+            message: `Too many login attempts. Try again in ${rateCheck.retryAfter}s.`,
+          };
         }
         const db = getDb();
         const trimmedUsername = input.username.trim();
@@ -177,7 +187,13 @@ export const adminRouter = createRouter({
     }),
 
     update: adminQuery
-      .input(z.object({ key: z.string(), value: z.string(), force: z.boolean().optional() }))
+      .input(
+        z.object({
+          key: z.string(),
+          value: z.string(),
+          force: z.boolean().optional(),
+        })
+      )
       .mutation(async ({ input }) => {
         const db = getDb();
         const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, input.key)).get();
@@ -188,10 +204,22 @@ export const adminRouter = createRouter({
           return { ok: false, message: "Value cannot be empty" };
         }
         if (/^\*+$/.test(input.value) && !input.force) {
-          return { ok: false, message: "Value cannot be all asterisks. Pass 'force: true' to override." };
+          return {
+            ok: false,
+            message: "Value cannot be all asterisks. Pass 'force: true' to override.",
+          };
         }
         if (input.key === "ADMIN_PASSWORD_HASH" && input.value.startsWith("$argon2")) {
-          return { ok: false, message: "Password hash detected. Please enter a plain text password instead." };
+          return {
+            ok: false,
+            message: "Password hash detected. Please enter a plain text password instead.",
+          };
+        }
+        if (input.key === "REDIS_URL") {
+          const error = validateRedisUrl(input.value);
+          if (error) {
+            return { ok: false, message: error };
+          }
         }
         let valueToStore = input.value;
         if (input.key === "ADMIN_PASSWORD_HASH") {
@@ -203,11 +231,17 @@ export const adminRouter = createRouter({
 
     reset: adminQuery.input(z.object({ key: z.string() })).mutation(async ({ input }) => {
       if (!ALLOWED_RESET_KEYS.has(input.key)) {
-        return { ok: false, message: "This setting cannot be reset from environment" };
+        return {
+          ok: false,
+          message: "This setting cannot be reset from environment",
+        };
       }
       const envValue = process.env[input.key];
       if (envValue === undefined) {
-        return { ok: false, message: "No environment value available for this setting" };
+        return {
+          ok: false,
+          message: "No environment value available for this setting",
+        };
       }
       const db = getDb();
       const existing = await db.select().from(schema.settings).where(eq(schema.settings.key, input.key)).get();
