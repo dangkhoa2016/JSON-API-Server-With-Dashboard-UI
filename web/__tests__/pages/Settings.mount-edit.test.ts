@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount } from "@vue/test-utils";
 import Settings from "@/pages/Settings.vue";
-import { authState, isResetDbPending, updateMutate, resetMutate, resetAllMocks } from "./Settings.helpers";
+import { authState, isResetDbPending, updateMutate, resetMutate, queryState, resetAllMocks } from "./Settings.helpers";
 
 vi.mock("@/lib/utils", async () => {
   const { utilsMockFactory } = await import("./Settings.helpers");
@@ -39,7 +39,10 @@ const uiStubs = {
     emits: ["update:modelValue", "keyup"],
     template: '<input class="input-stub" :value="modelValue" @keyup="$emit(\'keyup\', $event)" />',
   },
-  Label: { name: "Label", template: '<label class="label-stub"><slot /></label>' },
+  Label: {
+    name: "Label",
+    template: '<label class="label-stub"><slot /></label>',
+  },
   Dialog: {
     name: "Dialog",
     props: ["modelValue"],
@@ -193,6 +196,42 @@ describe("Settings.vue — edit interactions", () => {
     await resetBtn.trigger("click");
     await wrapper.vm.$nextTick();
     expect(resetMutate).toHaveBeenCalled();
+  });
+
+  it("does not render reset button for ADMIN_PASSWORD_HASH", async () => {
+    queryState.data = [
+      {
+        key: "ADMIN_PASSWORD_HASH",
+        value: "********",
+        type: "string",
+        label: "Admin Password Hash",
+        description: "Argon2 hash",
+        group: "auth",
+        isPublic: false,
+      },
+      {
+        key: "REDIS_ENABLED",
+        value: "false",
+        type: "boolean",
+        label: "Redis Enabled",
+        description: "Enable Redis caching",
+        group: "redis",
+        isPublic: true,
+      },
+      {
+        key: "API_KEY",
+        value: "sk-123456",
+        type: "string",
+        label: "API Key",
+        description: "API key",
+        group: "api",
+        isPublic: true,
+      },
+    ];
+    const wrapper = createMountWrapper({ authenticated: true, admin: true });
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.findAll('button[title="Reset to default"]').length).toBe(2);
   });
 });
 
