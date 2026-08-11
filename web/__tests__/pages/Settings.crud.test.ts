@@ -117,7 +117,10 @@ describe("Settings.vue — login, edit, and mutation callbacks", () => {
     const vm = wrapper.vm as any;
     vm.startEdit("REDIS_ENABLED", "new-val");
     vm.saveEdit("REDIS_ENABLED");
-    expect(updateMutate).toHaveBeenCalledWith({ key: "REDIS_ENABLED", value: "new-val" });
+    expect(updateMutate).toHaveBeenCalledWith({
+      key: "REDIS_ENABLED",
+      value: "new-val",
+    });
   });
 
   it("saveEdit deletes editing value after mutation", () => {
@@ -171,7 +174,30 @@ describe("Settings.vue — login, edit, and mutation callbacks", () => {
     const vm = wrapper.vm as any;
     vm.startEdit("ADMIN_PASSWORD_HASH", "newpassword");
     vm.saveEdit("ADMIN_PASSWORD_HASH");
-    expect(updateMutate).toHaveBeenCalledWith({ key: "ADMIN_PASSWORD_HASH", value: "newpassword" });
+    expect(updateMutate).toHaveBeenCalledWith({
+      key: "ADMIN_PASSWORD_HASH",
+      value: "newpassword",
+    });
+  });
+
+  it("saveEdit rejects invalid REDIS_URL values", () => {
+    const wrapper = createWrapper();
+    const vm = wrapper.vm as any;
+    vm.startEdit("REDIS_URL", "not-a-url");
+    vm.saveEdit("REDIS_URL");
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(expect.stringContaining("REDIS_URL"));
+  });
+
+  it("saveEdit accepts valid REDIS_URL values", () => {
+    const wrapper = createWrapper();
+    const vm = wrapper.vm as any;
+    vm.startEdit("REDIS_URL", "redis://cache:6379/0");
+    vm.saveEdit("REDIS_URL");
+    expect(updateMutate).toHaveBeenCalledWith({
+      key: "REDIS_URL",
+      value: "redis://cache:6379/0",
+    });
   });
 
   it("saveEdit rejects whitespace-only values", () => {
@@ -303,7 +329,10 @@ describe("Settings.vue — login, edit, and mutation callbacks", () => {
 
   it("reset database mutation onSuccess with ok: false shows error toast", () => {
     createWrapper();
-    mutationOpts.resetDb.onSuccess({ ok: false, message: "Failed to reset database" });
+    mutationOpts.resetDb.onSuccess({
+      ok: false,
+      message: "Failed to reset database",
+    });
     expect(toastError).toHaveBeenCalledWith("Failed to reset database");
   });
 
@@ -334,13 +363,17 @@ describe("Settings.vue — login, edit, and mutation callbacks", () => {
   it("update mutation success triggers invalidateQueries", () => {
     createWrapper();
     mutationOpts.update.onSuccess({ ok: true });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ subsystem: "trpc", path: "admin.settings.list" }] });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [{ subsystem: "trpc", path: "admin.settings.list" }],
+    });
   });
 
   it("reset mutation success triggers invalidateQueries", () => {
     createWrapper();
     mutationOpts.reset.onSuccess({ ok: true });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ subsystem: "trpc", path: "admin.settings.list" }] });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [{ subsystem: "trpc", path: "admin.settings.list" }],
+    });
   });
 
   it("reset database mutation success triggers refetch", () => {

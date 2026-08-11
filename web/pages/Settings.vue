@@ -6,6 +6,7 @@ import SettingRow from "@/components/settings/SettingRow.vue";
 import AdminLoginDialog from "@/components/settings/AdminLoginDialog.vue";
 import ResetDatabaseDialog from "@/components/settings/ResetDatabaseDialog.vue";
 import { trpc } from "@/providers/trpc";
+import { validateRedisUrl } from "@db/redis-url";
 import { useQueryClient } from "@tanstack/vue-query";
 import { useAuth } from "@/composables/useAuth";
 import { toast } from "vue-sonner";
@@ -61,7 +62,9 @@ const updateMutation = trpc.admin.settings.update.useMutation({
   onSuccess: result => {
     if (result.ok) {
       toast.success("Setting updated");
-      queryClient.invalidateQueries({ queryKey: [{ subsystem: "trpc", path: "admin.settings.list" }] });
+      queryClient.invalidateQueries({
+        queryKey: [{ subsystem: "trpc", path: "admin.settings.list" }],
+      });
       invalidateFeatureCards();
     } else {
       toast.error(result.message ?? "Failed to update setting");
@@ -76,7 +79,9 @@ const resetMutation = trpc.admin.settings.reset.useMutation({
   onSuccess: result => {
     if (result.ok) {
       toast.success("Setting reset to default");
-      queryClient.invalidateQueries({ queryKey: [{ subsystem: "trpc", path: "admin.settings.list" }] });
+      queryClient.invalidateQueries({
+        queryKey: [{ subsystem: "trpc", path: "admin.settings.list" }],
+      });
       invalidateFeatureCards();
     } else {
       toast.error(result.message ?? "Failed to reset setting");
@@ -155,6 +160,13 @@ function saveEdit(key: string) {
     if (key === "ADMIN_PASSWORD_HASH" && value.startsWith("$argon2")) {
       toast.error("Password hash detected. Please enter a plain text password instead.");
       return;
+    }
+    if (key === "REDIS_URL") {
+      const error = validateRedisUrl(value);
+      if (error) {
+        toast.error(error);
+        return;
+      }
     }
     updateMutation.mutate({ key, value });
     delete editingValues.value[key];
