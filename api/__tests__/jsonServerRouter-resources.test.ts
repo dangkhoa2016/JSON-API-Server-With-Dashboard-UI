@@ -458,7 +458,7 @@ describe("handlers coverage - sorting", () => {
     });
 
     const result = await r.list({ filters: {}, sort: "albumId,title", order: "asc,asc" });
-    expect(result.data[0].title).toBe("Photo A");
+    expect(result.data.map((row: { title: string }) => row.title)).toEqual(["Photo B", "Photo A"]);
   });
 
   it("sorts todos with default order", async () => {

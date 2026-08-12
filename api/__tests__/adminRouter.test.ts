@@ -9,6 +9,7 @@ import {
 } from "../adminRouter";
 import { jsonServerRouter } from "../jsonServerRouter";
 import { getDb } from "../queries/connection";
+import * as redis from "../lib/redis";
 import * as schema from "../../db/schema";
 import { setupTestDatabase, seedTestData, clearTestDatabase } from "./helpers";
 
@@ -799,6 +800,26 @@ describe("user serialization", () => {
     const got = await caller.users.getById({ id: created.id });
     expect(got?.address).toBeNull();
     expect(got?.company).toBeNull();
+  });
+});
+
+describe("admin data cache consistency", () => {
+  it.each(["seed", "resetDatabase"] as const)("invalidates all resource caches after %s commits", async method => {
+    const invalidate = vi.spyOn(redis, "invalidateCache").mockResolvedValue(undefined);
+    try {
+      await createAdminCaller().data[method]();
+      expect(invalidate.mock.calls.map(([key]) => key).sort()).toEqual(
+        ["users", "posts", "comments", "albums", "photos", "todos"].map(name => `cache:${name}:*`).sort()
+      );
+    } finally { invalidate.mockRestore(); }
+  }, 30000);
+  it("does not invalidate when the transaction fails", async () => {
+    const invalidate = vi.spyOn(redis, "invalidateCache").mockResolvedValue(undefined);
+    const transaction = vi.spyOn(getDb(), "transaction").mockRejectedValueOnce(new Error("rollback"));
+    try {
+      await expect(createAdminCaller().data.seed()).rejects.toThrow("rollback");
+      expect(invalidate).not.toHaveBeenCalled();
+    } finally { invalidate.mockRestore(); transaction.mockRestore(); }
   });
 });
 

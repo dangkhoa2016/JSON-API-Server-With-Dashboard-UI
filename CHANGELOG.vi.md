@@ -14,6 +14,8 @@
 
 ### Thay đổi
 
+- Migration toàn vẹn tài nguyên giữ lại dữ liệu hiện có và áp dụng ràng buộc khóa ngoại, duy nhất.
+- REST PUT thay thế các trường; PATCH chỉ cập nhật trường được gửi, với phản hồi rõ ràng khi kiểm tra dữ liệu hoặc phát hiện xung đột.
 
 ### Bảo mật
 
