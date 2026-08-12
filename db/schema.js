@@ -4,7 +4,7 @@ import { sqliteTable, integer, text } from "drizzle-orm/sqlite-core";
 export const users = sqliteTable("users", {
   id: integer("id", { mode: "number" }).primaryKey({ autoIncrement: true }),
   name: text("name"),
-  username: text("username"),
+  username: text("username").unique(),
   email: text("email"),
   address: text("address"),
   phone: text("phone"),
@@ -18,9 +18,9 @@ export const users = sqliteTable("users", {
 // Posts table
 export const posts = sqliteTable("posts", {
   id: integer("id", { mode: "number" }).primaryKey({ autoIncrement: true }),
-  userId: integer("user_id", { mode: "number" }).notNull(),
-  title: text("title").notNull(),
-  body: text("body").notNull(),
+  userId: integer("user_id", { mode: "number" }).references(() => users.id, { onDelete: "cascade" }),
+  title: text("title"),
+  body: text("body"),
 });
 
 /** @typedef {typeof posts.$inferSelect} Post */
@@ -29,10 +29,10 @@ export const posts = sqliteTable("posts", {
 // Comments table
 export const comments = sqliteTable("comments", {
   id: integer("id", { mode: "number" }).primaryKey({ autoIncrement: true }),
-  postId: integer("post_id", { mode: "number" }).notNull(),
-  name: text("name").notNull(),
-  email: text("email").notNull(),
-  body: text("body").notNull(),
+  postId: integer("post_id", { mode: "number" }).references(() => posts.id, { onDelete: "cascade" }),
+  name: text("name"),
+  email: text("email"),
+  body: text("body"),
 });
 
 /** @typedef {typeof comments.$inferSelect} Comment */
@@ -41,8 +41,8 @@ export const comments = sqliteTable("comments", {
 // Albums table
 export const albums = sqliteTable("albums", {
   id: integer("id", { mode: "number" }).primaryKey({ autoIncrement: true }),
-  userId: integer("user_id", { mode: "number" }).notNull(),
-  title: text("title").notNull(),
+  userId: integer("user_id", { mode: "number" }).references(() => users.id, { onDelete: "cascade" }),
+  title: text("title"),
 });
 
 /** @typedef {typeof albums.$inferSelect} Album */
@@ -51,10 +51,10 @@ export const albums = sqliteTable("albums", {
 // Photos table
 export const photos = sqliteTable("photos", {
   id: integer("id", { mode: "number" }).primaryKey({ autoIncrement: true }),
-  albumId: integer("album_id", { mode: "number" }).notNull(),
-  title: text("title").notNull(),
-  url: text("url").notNull(),
-  thumbnailUrl: text("thumbnail_url").notNull(),
+  albumId: integer("album_id", { mode: "number" }).references(() => albums.id, { onDelete: "cascade" }),
+  title: text("title"),
+  url: text("url"),
+  thumbnailUrl: text("thumbnail_url"),
 });
 
 /** @typedef {typeof photos.$inferSelect} Photo */
@@ -63,8 +63,8 @@ export const photos = sqliteTable("photos", {
 // Todos table
 export const todos = sqliteTable("todos", {
   id: integer("id", { mode: "number" }).primaryKey({ autoIncrement: true }),
-  userId: integer("user_id", { mode: "number" }).notNull(),
-  title: text("title").notNull(),
+  userId: integer("user_id", { mode: "number" }).references(() => users.id, { onDelete: "cascade" }),
+  title: text("title"),
   completed: integer("completed", { mode: "boolean" }).notNull().default(false),
 });
 

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
@@ -9,29 +7,9 @@ import { seedSettings } from "./seed-settings.js";
 import { seedAdmin } from "./seed-admin.js";
 import { DEFAULT_DATABASE_URL } from "./config.js";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+import { applyMigrations } from "./migrate";
 
 type DatabaseClient = ReturnType<typeof createClient>;
-
-async function applyMigrations(client: DatabaseClient) {
-  const migrationsDir = join(__dirname, "..", "..", "db", "migrations");
-  const journalPath = join(migrationsDir, "meta", "_journal.json");
-  const journal: { entries: Array<{ tag: string }> } = JSON.parse(readFileSync(journalPath, "utf-8"));
-
-  for (const entry of journal.entries) {
-    const sqlPath = join(migrationsDir, `${entry.tag}.sql`);
-    const sql = readFileSync(sqlPath, "utf-8");
-    const statements = sql
-      .split("--> statement-breakpoint")
-      .map(s => s.trim())
-      .filter(Boolean);
-
-    for (const stmt of statements) {
-      await client.execute(stmt);
-    }
-    console.log(`Applied migration: ${entry.tag}`);
-  }
-}
 
 export async function prepareDatabase(client: DatabaseClient): Promise<void> {
   try {
@@ -40,7 +18,7 @@ export async function prepareDatabase(client: DatabaseClient): Promise<void> {
 
     const db = drizzle(client, { schema });
     console.log("Seeding database...");
-    await seedDatabase(db);
+    if (process.env.SEED_DATA_ON_STARTUP === "true") await seedDatabase(db);
     await seedSettings(db);
     await seedAdmin(db);
     console.log("Database preparation complete!");

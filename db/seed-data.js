@@ -20,7 +20,7 @@ async function fetchWithRetry(url, retries = 3, timeoutMs = 5000) {
 
 /** @param {import('./config.js').SeedDb} tx */
 async function insertSeedData(tx) {
-  const BASE = "https://jsonplaceholder.typicode.com";
+  const BASE = process.env.SEED_API_BASE_URL || "https://jsonplaceholder.typicode.com";
 
   const seedUsers = await fetchWithRetry(`${BASE}/users`).then(r => r.json());
   await tx.insert(schema.users).values(
@@ -83,7 +83,7 @@ export async function replaceSeedData(tx, resetSequence) {
 
   if (resetSequence) {
     try {
-      await tx.run(sql`DELETE FROM sqlite_sequence`);
+      await tx.run(sql`DELETE FROM sqlite_sequence WHERE name IN ('users', 'posts', 'comments', 'albums', 'photos', 'todos')`);
     } catch {
       // sqlite_sequence may not exist
     }
@@ -94,11 +94,14 @@ export async function replaceSeedData(tx, resetSequence) {
 
 /** @param {import('./config.js').SeedDb} dbInstance */
 export async function seedDatabase(dbInstance) {
-  const existing = await dbInstance.select().from(schema.users).limit(1);
-  if (existing.length > 0) {
-    console.log("Database already seeded, skipping.");
-    return;
-  }
-
-  await insertSeedData(dbInstance);
+  await dbInstance.transaction(async tx => {
+    for (const table of [schema.users, schema.posts, schema.comments, schema.albums, schema.photos, schema.todos]) {
+      const existing = await tx.select({ id: table.id }).from(table).limit(1);
+      if (existing.length > 0) {
+        console.log("Database contains resource data, skipping seed.");
+        return;
+      }
+    }
+    await insertSeedData(tx);
+  });
 }
