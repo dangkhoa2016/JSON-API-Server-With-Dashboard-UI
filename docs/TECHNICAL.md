@@ -260,3 +260,9 @@ In development, `@hono/vite-dev-server` runs the Hono API server inside the Vite
 | `SEED_DATA_ON_STARTUP` | No | `false` | Opt into sample data on first container startup. |
 | `DEFAULT_PAGE_SIZE` | No | `10` | Default collection page size. |
 | `MAX_PAGE_SIZE` | No | `100` | Maximum records per collection request. |
+
+### Admin authentication header
+
+`HEADER_ADMIN_AUTHENTICATION=X-Dashboard-Session`. Admin request header at startup; Authorization uses Bearer, custom headers use raw tokens. Not a database setting.
+
+`SEED_API_BASE_URL=https://jsonplaceholder.typicode.com` — source of the six compatible JSON seed arrays.

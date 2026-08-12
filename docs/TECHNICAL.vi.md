@@ -260,3 +260,9 @@ Trong môi trường phát triển, `@hono/vite-dev-server` chạy Hono API serv
 | `SEED_DATA_ON_STARTUP` | Không | `false` | Nạp dữ liệu mẫu ở lần khởi động container đầu tiên. |
 | `DEFAULT_PAGE_SIZE` | Không | `10` | Số bản ghi mặc định mỗi trang. |
 | `MAX_PAGE_SIZE` | Không | `100` | Giới hạn bản ghi mỗi request. |
+
+### Header quản trị
+
+`HEADER_ADMIN_AUTHENTICATION=X-Dashboard-Session`. Tên header admin khi khởi động; Authorization dùng Bearer, header tùy chỉnh dùng raw token. Không lưu trong database.
+
+`SEED_API_BASE_URL=https://jsonplaceholder.typicode.com` — nguồn seed trả về sáu mảng JSON tương thích.
