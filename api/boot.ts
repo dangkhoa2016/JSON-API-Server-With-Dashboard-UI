@@ -8,6 +8,7 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
 import { env } from "./lib/env";
+import { adminAuthHeader } from "./lib/adminAuthHeader";
 import { getRateLimitConfig, rateLimitMiddleware } from "./lib/ratelimit";
 import { getRedisHealth } from "./lib/redis";
 import { toHttpError } from "./lib/httpError";
@@ -100,6 +101,12 @@ app.use(bodyLimit({ maxBytes: 50 * 1024 * 1024 }));
 
 // Rate limiting for all API routes
 app.use("/api/*", rateLimitMiddleware);
+
+// Only the public header name is exposed; never return credentials.
+app.get("/api/config", c => {
+  c.header("Cache-Control", "no-store");
+  return c.json({ adminAuthHeader });
+});
 
 // Health check
 const startTime = Date.now();
@@ -338,7 +345,8 @@ app.patch("/api/:resource/:id", async c => {
     if (!result) return c.json({ error: "Not found" }, 404);
     return c.json(result);
   } catch (err) {
-    if (err instanceof ZodError || (err instanceof TRPCError && err.cause instanceof ZodError)) return c.json({ error: "Invalid resource fields" }, 422);
+    if (err instanceof ZodError || (err instanceof TRPCError && err.cause instanceof ZodError))
+      return c.json({ error: "Invalid resource fields" }, 422);
     const { status, body } = toHttpError(err);
     return c.json(body, status as import("hono/utils/http-status").ContentfulStatusCode);
   }

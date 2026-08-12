@@ -2,6 +2,8 @@ import { createHmac, randomUUID, timingSafeEqual } from "crypto";
 import { getDb } from "../queries/connection";
 import * as schema from "../../db/schema";
 import { eq } from "drizzle-orm";
+import { adminAuthHeader } from "./adminAuthHeader";
+import { DEFAULT_ADMIN_AUTH_HEADER } from "../../contracts/adminAuthHeader";
 
 interface AdminSession {
   username: string;
@@ -54,10 +56,15 @@ export async function createSession(username: string): Promise<string> {
 
 // An explicitly supplied application session takes precedence over gateway auth.
 export function getSessionToken(headers: Headers): string | null {
-  const session = headers.get("x-dashboard-session");
+  const name = adminAuthHeader.toLowerCase();
+  const session = headers.get(name);
+  if (name === "authorization") {
+    return session?.startsWith("Bearer ") ? session.slice(7) : null;
+  }
   if (session !== null) {
     return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(session) ? session : "";
   }
+  if (name !== DEFAULT_ADMIN_AUTH_HEADER.toLowerCase()) return null;
   const authorization = headers.get("authorization");
   return authorization?.startsWith("Bearer ") ? authorization.slice(7) : null;
 }

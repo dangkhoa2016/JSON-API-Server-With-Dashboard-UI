@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+admin_auth_header() {
+  local name=${HEADER_ADMIN_AUTHENTICATION:-X-Dashboard-Session}
+  if [[ "${name,,}" == authorization ]]; then printf "%s: Bearer %s" "$name" "$1"; else printf "%s: %s" "$name" "$1"; fi
+}
 source "$(dirname "${BASH_SOURCE[0]}")/../demo-common.sh"
 # Admin (REST)
 
@@ -15,28 +19,28 @@ curl -fsS "$BASE_URL/api/admin/settings"
 
 # Settings list (admin - all)
 curl -fsS "$BASE_URL/api/admin/settings" \
-  -H "X-Dashboard-Session: $TOKEN"
+  -H "$(admin_auth_header "$TOKEN")"
 
 # Get setting by key
 
 # Update setting
 curl -fsS -X PUT "$BASE_URL/api/admin/settings/DEBUG_SQL" \
   -H "Content-Type: application/json" \
-  -H "X-Dashboard-Session: $TOKEN" \
+  -H "$(admin_auth_header "$TOKEN")" \
   -d '{"value":"true"}'
 
 # Reset setting
 curl -fsS -X POST "$BASE_URL/api/admin/settings/reset/DEBUG_SQL" \
-  -H "X-Dashboard-Session: $TOKEN"
+  -H "$(admin_auth_header "$TOKEN")"
 
 if [ "${SEED_DEMO_DATABASE:-}" = 1 ]; then
   # Seed data
   curl -fsS -X POST "$BASE_URL/api/admin/data/seed" \
-    -H "X-Dashboard-Session: $TOKEN"
+    -H "$(admin_auth_header "$TOKEN")"
 fi
 
 if [ "${RESET_DEMO_DATABASE:-}" = 1 ]; then
   # Reset database
   curl -fsS -X POST "$BASE_URL/api/admin/data/reset" \
-    -H "X-Dashboard-Session: $TOKEN"
+    -H "$(admin_auth_header "$TOKEN")"
 fi

@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { sql } from "drizzle-orm";
 import { hash } from "@node-rs/argon2";
 import { TRPCError } from "@trpc/server";
+import { z, ZodError } from "zod";
 
 import app, { contextClientIp } from "../boot";
 import { getDb } from "../queries/connection";
@@ -862,17 +863,22 @@ describe("Shared API contract", () => {
     for (let i = 4; i <= 110; i++) {
       await db.run(sql`INSERT INTO todos(id,user_id,title,completed) VALUES (${i},1,'extra',0)`);
     }
-    for (const [query, expected] of [["", 10], ["?_limit=1000", 100], ["?_start=1", 100], ["?_start=1&_end=1000", 100]] as const) {
+    for (const [query, expected] of [
+      ["", 10],
+      ["?_limit=1000", 100],
+      ["?_start=1", 100],
+      ["?_start=1&_end=1000", 100],
+    ] as const) {
       const res = await app.request("/api/todos" + query);
       expect(res.status).toBe(200);
-      const body = await res.json() as JsonBody;
+      const body = (await res.json()) as JsonBody;
       expect(body.data).toHaveLength(expected);
       expect(body.total).toBe(110);
     }
   });
 
   it("rejects partial numeric query values and reversed ranges", async () => {
-    for (const query of ["?_limit=1.5","?_page=1x","?_start=5&_end=2"]) {
+    for (const query of ["?_limit=1.5", "?_page=1x", "?_start=5&_end=2"]) {
       expect((await app.request("/api/posts" + query)).status).toBe(400);
     }
     expect((await app.request("/api/users/1x")).status).toBe(404);
@@ -881,7 +887,7 @@ describe("Shared API contract", () => {
   it("filters booleans according to the database column type", async () => {
     const res = await app.request("/api/todos?completed=true");
     expect(res.status).toBe(200);
-    const body = await res.json() as JsonBody;
+    const body = (await res.json()) as JsonBody;
     expect(body.total).toBe(1);
     expect(body.data[0].completed).toBe(true);
   });
@@ -889,24 +895,31 @@ describe("Shared API contract", () => {
   it("supports nested collections and never lets a query override the parent", async () => {
     const res = await app.request("/api/users/1/posts");
     expect(res.status).toBe(200);
-    const body = await res.json() as JsonBody;
+    const body = (await res.json()) as JsonBody;
     expect(body.total).toBe(2);
     expect(body.data.every(row => row.userId === 1)).toBe(true);
-    expect(await (await app.request("/api/users/1/posts?userId=2")).json()).toEqual({data: [], total: 0});
+    expect(await (await app.request("/api/users/1/posts?userId=2")).json()).toEqual({ data: [], total: 0 });
     expect((await app.request("/api/posts/1/photos")).status).toBe(404);
     expect((await app.request("/api/users/9999/posts")).status).toBe(404);
   });
 
   it("rejects unknown fields and invalid field types", async () => {
-    for (const data of [{unexpected: 1}, {name: 1}]) {
-      const res = await app.request("/api/users", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
+    for (const data of [{ unexpected: 1 }, { name: 1 }]) {
+      const res = await app.request("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
       expect(res.status).toBe(422);
     }
   });
 
   it("rejects non-object JSON bodies", async () => {
     for (const body of ["null", "[]", "42", '"text"']) {
-      expect((await app.request("/api/users", {method:"POST", headers:{"Content-Type":"application/json"}, body})).status).toBe(400);
+      expect(
+        (await app.request("/api/users", { method: "POST", headers: { "Content-Type": "application/json" }, body }))
+          .status
+      ).toBe(400);
     }
   });
 });
@@ -965,6 +978,105 @@ describe("REST boundary cases", () => {
   });
 });
 
+describe("REST validation and filtering edge cases", () => {
+  it.each(["/api/unknown/1/posts", "/api/users/1/unknown", "/api/users/1x/posts"])(
+    "rejects invalid nested path %s",
+    async path => {
+      expect((await app.request(path)).status).toBe(404);
+    }
+  );
+
+  it("rejects malformed nested foreign key filters without returning unrelated records", async () => {
+    expect(await (await app.request("/api/users/1/posts?userId=1x")).json()).toEqual({ data: [], total: 0 });
+  });
+
+  it("handles nested database failures with the REST error contract", async () => {
+    vi.mocked(getDb).mockImplementationOnce(() => {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "nested lookup failed" });
+    });
+    const res = await app.request("/api/users/1/posts");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ message: "nested lookup failed" });
+  });
+
+  it.each(["PUT", "PATCH"])("rejects invalid fields during %s", async method => {
+    const res = await app.request("/api/users/1", {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ unexpected: "field" }),
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "Invalid resource fields" });
+  });
+
+  it.each(["false", "0"])("filters false boolean aliases (%s)", async completed => {
+    const res = await app.request("/api/todos?completed=" + completed);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as JsonBody;
+    expect(body.total).toBeGreaterThan(0);
+    expect(body.data.every(row => row.completed === false)).toBe(true);
+  });
+
+  it.each(["/api/todos?completed=invalid", "/api/posts?userId=", "/api/posts?userId=invalid"])(
+    "does not coerce invalid filters (%s)",
+    async path => {
+      expect(await (await app.request(path)).json()).toEqual({ data: [], total: 0 });
+    }
+  );
+
+  it("uses an end-only range with a zero offset", async () => {
+    const res = await app.request("/api/posts?_end=1");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as JsonBody;
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0].id).toBe(1);
+    expect(body.total).toBe(3);
+  });
+
+  it("resets an omitted completed field during full replacement", async () => {
+    const res = await app.request("/api/todos/2", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: 1, title: "replaced" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: 2, title: "replaced", completed: false });
+  });
+});
+
+describe("REST mutation failures", () => {
+  it("maps a wrapped validation error from a PUT dependency to 422", async () => {
+    const invalid = z.string().safeParse(42);
+    if (invalid.success) throw new Error("Expected invalid fixture");
+    expect(invalid.error).toBeInstanceOf(ZodError);
+    vi.mocked(getDb).mockImplementationOnce(() => {
+      throw new TRPCError({ code: "BAD_REQUEST", cause: invalid.error });
+    });
+    const res = await app.request("/api/users/1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "valid" }),
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "Invalid resource fields" });
+  });
+
+  it("returns a server error for a non-integrity database write failure", async () => {
+    const db = getDb();
+    await db.run(sql`ALTER TABLE users RENAME TO unavailable_users`);
+    try {
+      const res = await app.request("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "blocked" }),
+      });
+      expect(res.status).toBe(500);
+    } finally {
+      await db.run(sql`ALTER TABLE unavailable_users RENAME TO users`);
+    }
+  });
+});
+
 describe("application session header over HTTP", () => {
   it("accepts custom session through REST and tRPC with independent gateway authorization", async () => {
     const token = await createSession("admin");
@@ -984,5 +1096,14 @@ describe("application session header over HTTP", () => {
     const trpc = await app.request("/api/trpc/admin.auth.verify", { headers });
     expect(trpc.status).toBe(200);
     expect(((await trpc.json()) as JsonBody).result.data.json).toEqual({ ok: false });
+  });
+});
+
+describe("public runtime config", () => {
+  it("exposes only the default session header name without caching", async () => {
+    const response = await app.request("/api/config");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toEqual({ adminAuthHeader: "X-Dashboard-Session" });
   });
 });

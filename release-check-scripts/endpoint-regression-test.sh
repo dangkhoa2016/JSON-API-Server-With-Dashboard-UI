@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+admin_auth_header() {
+  local name=${HEADER_ADMIN_AUTHENTICATION:-Authorization}
+  if [[ "${name,,}" == authorization ]]; then printf "%s: Bearer %s" "$name" "$1"; else printf "%s: %s" "$name" "$1"; fi
+}
 # =============================================================================
 # Endpoint Regression Test Script
 # Purpose: pre-deploy automated regression checks against a running server.
@@ -213,7 +217,7 @@ fi
 restore_rate_limit() {
   if [[ "$RATE_LIMIT_OFF" == "true" ]]; then
     echo -e "${CYAN}Restoring RATE_LIMIT_ENABLED to '$RATE_LIMIT_ORIG_VALUE'${NC}"
-    req PUT /api/admin/settings/RATE_LIMIT_ENABLED "{\"value\":\"$RATE_LIMIT_ORIG_VALUE\"}" "Content-Type: application/json|Authorization: Bearer $AUTH_TOKEN"
+    req PUT /api/admin/settings/RATE_LIMIT_ENABLED "{\"value\":\"$RATE_LIMIT_ORIG_VALUE\"}" "Content-Type: application/json|$(admin_auth_header "$AUTH_TOKEN")"
   fi
 }
 trap restore_rate_limit EXIT
@@ -257,11 +261,11 @@ if [[ -n "$ADMIN_PASSWORD" ]]; then
   if [[ "$LOGIN_STATUS" == "200" ]] && jq -e '.ok == true' <<< "$LOGIN_BODY" >/dev/null 2>&1; then
     AUTH_TOKEN=$(jq -r '.token // empty' <<< "$LOGIN_BODY")
     if [[ -n "$AUTH_TOKEN" ]]; then
-      req GET /api/admin/settings/RATE_LIMIT_ENABLED "" "Authorization: Bearer $AUTH_TOKEN"
+      req GET /api/admin/settings/RATE_LIMIT_ENABLED "" "$(admin_auth_header "$AUTH_TOKEN")"
       if [[ "$HTTP_STATUS" == "200" ]]; then
         RATE_LIMIT_ORIG_VALUE=$(jq -r '.value // empty' <<< "$HTTP_BODY")
         RATE_LIMIT_ORIG_VALUE="${RATE_LIMIT_ORIG_VALUE:-true}"
-        req PUT /api/admin/settings/RATE_LIMIT_ENABLED '{"value":"false"}' "Content-Type: application/json|Authorization: Bearer $AUTH_TOKEN"
+        req PUT /api/admin/settings/RATE_LIMIT_ENABLED '{"value":"false"}' "Content-Type: application/json|$(admin_auth_header "$AUTH_TOKEN")"
         if [[ "$HTTP_STATUS" == "200" ]]; then
           RATE_LIMIT_OFF=true
           echo -e "${CYAN}Rate limiting disabled (RATE_LIMIT_ENABLED=false) for this run${NC}"
@@ -371,7 +375,7 @@ if [[ -n "$ADMIN_PASSWORD" ]]; then
   fi
 
   if [[ -n "$AUTH_TOKEN" ]]; then
-    AUTH="Authorization: Bearer $AUTH_TOKEN"
+    AUTH="$(admin_auth_header "$AUTH_TOKEN")"
 
     assert_status "GET /api/admin/settings with auth returns 200" 200 GET /api/admin/settings "" "$AUTH"
     check "settings list contains APP_SECRET" /api/admin/settings 'type == "array" and (map(.key) | index("APP_SECRET") != null)' "$AUTH"
@@ -421,7 +425,7 @@ fi
 if [[ "$RUN_ADMIN_DATA" == "true" ]]; then
   section "11. Admin data (destructive, --admin-data)"
   if [[ -n "$AUTH_TOKEN" ]]; then
-    AUTH="Authorization: Bearer $AUTH_TOKEN"
+    AUTH="$(admin_auth_header "$AUTH_TOKEN")"
     assert_status "POST /api/admin/data/seed with auth" 200 POST /api/admin/data/seed "" "$AUTH"
     assert_status "POST /api/admin/data/reset with auth" 200 POST /api/admin/data/reset "" "$AUTH"
   else

@@ -281,8 +281,12 @@ for entry in "${COMMITS[@]}"; do
     continue
   fi
 
-  # Symlink node_modules from main project for isolated worktree runs
-  if [ -d "$PROJECT_ROOT/node_modules" ] && [ ! -e "node_modules" ]; then
+  # Reuse dependencies only for an identical dependency configuration.
+  if [ -d "$PROJECT_ROOT/node_modules" ] && [ ! -e "node_modules" ] &&
+     cmp -s yarn.lock "$PROJECT_ROOT/yarn.lock" &&
+     cmp -s package.json "$PROJECT_ROOT/package.json" &&
+     { cmp -s .yarnrc.yml "$PROJECT_ROOT/.yarnrc.yml" ||
+       { [ ! -e .yarnrc.yml ] && [ ! -e "$PROJECT_ROOT/.yarnrc.yml" ]; }; }; then
     ln -sfn "$PROJECT_ROOT/node_modules" "node_modules"
     DEP_MODE="reuse"
   fi
@@ -290,7 +294,7 @@ for entry in "${COMMITS[@]}"; do
   # Install deps if enabled (immutable only; a failing install fails the commit)
   if [ "$INSTALL_DEPS" = true ] && [ ! -e "node_modules" ]; then
     echo "  -> Installing dependencies..."
-    if yarn install --immutable --silent 2>/dev/null; then
+    if yarn install --immutable > "$LOGFILE.install" 2>&1; then
       DEP_MODE="install-immutable"
     else
       echo "  INSTALL FAIL - immutable dependency installation failed"

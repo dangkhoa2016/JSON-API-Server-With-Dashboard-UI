@@ -524,6 +524,30 @@ if grep -Fq "GITHUB_STEP_SUMMARY=[$TEST_TMP_ROOT/step-summary.md]" "$MARKER"; th
 fi
 echo "  Step summary isolation: PASS"
 
+echo ""
+echo "=== Fixture: historical lockfiles use isolated dependencies ==="
+FIXTURE_REPO="$TEST_TMP_ROOT/repo-lockfile"
+setup_repo
+commit_file "$FIXTURE_REPO" "package.json" "chore: add manifest" '{}'
+commit_file "$FIXTURE_REPO" "api/foo.ts" "feat: update foo" "export const foo = 2"
+commit_file "$FIXTURE_REPO" "yarn.lock" "chore: update lockfile" "new lock"
+commit_file "$FIXTURE_REPO" "api/foo.ts" "feat: update foo again" "export const foo = 3"
+mkdir -p "$FIXTURE_REPO/node_modules"
+: > "$YARN_CALL_LOG"
+cat > "$FAKE_BIN/yarn" << 'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$*" = "install --immutable" ]
+[ ! -L node_modules ]
+printf '%s\n' "$*" >> "$YARN_CALL_LOG"
+mkdir -p node_modules
+STUB
+chmod +x "$FAKE_BIN/yarn"
+code=$(PATH="$FAKE_BIN:$PATH" YARN_CALL_LOG="$YARN_CALL_LOG" run_verifier "$TEST_TMP_ROOT/out-lockfile" --install --strict --test-command "bash $PASS_STUB $MARKER")
+[ "$code" -eq 0 ] || fail "lockfile fixture failed: $code"
+[ "$(wc -l < "$YARN_CALL_LOG")" -eq 2 ] || fail "historical dependency configuration not respected"
+echo "  Historical dependency isolation: PASS"
+
 # ── Final PASS ─────────────────────────────────────────────────────
 echo ""
 echo "PASS: all verifier status paths classified correctly"

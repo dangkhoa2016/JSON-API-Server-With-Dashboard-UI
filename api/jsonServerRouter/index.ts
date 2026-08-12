@@ -83,9 +83,20 @@ function deserializeUser(user: User): DeserializedUser {
 // The REST contract accepts sparse records. UI procedures retain stricter form validation.
 const textField = z.string().nullable().optional();
 const foreignKey = z.number().int().nullable().optional();
-const jsonField = z.union([z.string(), z.record(z.string(), z.unknown())]).nullable().optional();
+const jsonField = z
+  .union([z.string(), z.record(z.string(), z.unknown())])
+  .nullable()
+  .optional();
 const restFields = {
-  users: { name: textField, username: textField, email: textField, phone: textField, website: textField, address: jsonField, company: jsonField },
+  users: {
+    name: textField,
+    username: textField,
+    email: textField,
+    phone: textField,
+    website: textField,
+    address: jsonField,
+    company: jsonField,
+  },
   posts: { userId: foreignKey, title: textField, body: textField },
   comments: { postId: foreignKey, name: textField, email: textField, body: textField },
   albums: { userId: foreignKey, title: textField },

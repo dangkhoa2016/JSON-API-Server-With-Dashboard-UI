@@ -804,22 +804,31 @@ describe("user serialization", () => {
 });
 
 describe("admin data cache consistency", () => {
-  it.each(["seed", "resetDatabase"] as const)("invalidates all resource caches after %s commits", async method => {
-    const invalidate = vi.spyOn(redis, "invalidateCache").mockResolvedValue(undefined);
-    try {
-      await createAdminCaller().data[method]();
-      expect(invalidate.mock.calls.map(([key]) => key).sort()).toEqual(
-        ["users", "posts", "comments", "albums", "photos", "todos"].map(name => `cache:${name}:*`).sort()
-      );
-    } finally { invalidate.mockRestore(); }
-  }, 30000);
+  it.each(["seed", "resetDatabase"] as const)(
+    "invalidates all resource caches after %s commits",
+    async method => {
+      const invalidate = vi.spyOn(redis, "invalidateCache").mockResolvedValue(undefined);
+      try {
+        await createAdminCaller().data[method]();
+        expect(invalidate.mock.calls.map(([key]) => key).sort()).toEqual(
+          ["users", "posts", "comments", "albums", "photos", "todos"].map(name => `cache:${name}:*`).sort()
+        );
+      } finally {
+        invalidate.mockRestore();
+      }
+    },
+    30000
+  );
   it("does not invalidate when the transaction fails", async () => {
     const invalidate = vi.spyOn(redis, "invalidateCache").mockResolvedValue(undefined);
     const transaction = vi.spyOn(getDb(), "transaction").mockRejectedValueOnce(new Error("rollback"));
     try {
       await expect(createAdminCaller().data.seed()).rejects.toThrow("rollback");
       expect(invalidate).not.toHaveBeenCalled();
-    } finally { invalidate.mockRestore(); transaction.mockRestore(); }
+    } finally {
+      invalidate.mockRestore();
+      transaction.mockRestore();
+    }
   });
 });
 

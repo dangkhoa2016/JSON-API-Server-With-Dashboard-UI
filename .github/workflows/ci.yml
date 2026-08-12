@@ -31,6 +31,8 @@ jobs:
 
       - run: yarn lint
 
+      - run: yarn format:check
+
       - run: yarn test:coverage
 
       - uses: actions/upload-artifact@v7
@@ -97,6 +99,7 @@ jobs:
             bash manual-test-coverage/verify-commit-coverage.sh \
               "$base" "$head" \
               --project-root "$GITHUB_WORKSPACE" \
+              --install \
               --strict \
               --threshold 80 \
               --max-recovery-commits 2 \
@@ -104,6 +107,7 @@ jobs:
           else
             bash manual-test-coverage/verify-commit-coverage.sh \
               --project-root "$GITHUB_WORKSPACE" \
+              --install \
               --strict \
               --threshold 80 \
               --max-recovery-commits 2 \
@@ -169,6 +173,10 @@ jobs:
           ADMIN_USERNAME: admin
           ADMIN_PASSWORD: admin123
           APP_SECRET: e2e-test-secret
+          REDIS_ENABLED: "true"
+          REDIS_HOST: localhost
+          REDIS_PORT: "6379"
+          RATE_LIMIT_ENABLED: "false"
 
       - name: Install Playwright browsers
         run: yarn playwright install --with-deps chromium

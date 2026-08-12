@@ -199,14 +199,15 @@ export async function handleCreate<T>(
   data: Record<string, unknown>
 ): Promise<T> {
   const db = getDb();
-  const result = await writeResource(() => db
-    .insert(table)
-    .values(data)
-    .returning({ id: getTableColumns(table).id })) as { id: number }[];
+  const result = (await writeResource(() =>
+    db
+      .insert(table)
+      .values(data)
+      .returning({ id: getTableColumns(table).id })
+  )) as { id: number }[];
   await invalidateCache(`cache:${resource}:*`);
   const record = await selectById<T>(table, result[0].id);
-  if (!record)
-    throw new Error(`Failed to retrieve created record in ${resource}`);
+  if (!record) throw new Error(`Failed to retrieve created record in ${resource}`);
   return record;
 }
 
@@ -219,22 +220,22 @@ export async function handleUpdate<T>(
 ): Promise<T | null> {
   const db = getDb();
   if (Object.keys(data).length === 0) return selectById<T>(table, id);
-  await writeResource(() => db
-    .update(table)
-    .set(data)
-    .where(eq(getTableColumns(table).id, id)));
+  await writeResource(() =>
+    db
+      .update(table)
+      .set(data)
+      .where(eq(getTableColumns(table).id, id))
+  );
   await invalidateCache(`cache:${resource}:*`);
   return selectById<T>(table, id);
 }
 
 // Generic delete
-export async function handleDelete(
-  resource: string,
-  table: AnySQLiteTable,
-  id: number
-): Promise<boolean> {
+export async function handleDelete(resource: string, table: AnySQLiteTable, id: number): Promise<boolean> {
   const db = getDb();
-  const deleted = await db.delete(table).where(eq(getTableColumns(table).id, id))
+  const deleted = await db
+    .delete(table)
+    .where(eq(getTableColumns(table).id, id))
     .returning({ id: getTableColumns(table).id });
   if (!deleted.length) return false;
   const descendants: Record<string, string[]> = {
@@ -247,16 +248,18 @@ export async function handleDelete(
 }
 
 // Query params schema
-export const listInputSchema = z.object({
-  filters: z
-    .record(z.string(), z.string())
-    .optional()
-    .default(() => ({})),
-  sort: z.string().optional(),
-  order: z.string().optional(),
-  limit: z.number().int().positive().optional(),
-  page: z.number().int().positive().optional(),
-  start: z.number().int().nonnegative().optional(),
-  end: z.number().int().nonnegative().optional(),
-  q: z.string().optional(),
-}).refine(input => input.end === undefined || input.end >= (input.start ?? 0), { message: "Invalid pagination range" });
+export const listInputSchema = z
+  .object({
+    filters: z
+      .record(z.string(), z.string())
+      .optional()
+      .default(() => ({})),
+    sort: z.string().optional(),
+    order: z.string().optional(),
+    limit: z.number().int().positive().optional(),
+    page: z.number().int().positive().optional(),
+    start: z.number().int().nonnegative().optional(),
+    end: z.number().int().nonnegative().optional(),
+    q: z.string().optional(),
+  })
+  .refine(input => input.end === undefined || input.end >= (input.start ?? 0), { message: "Invalid pagination range" });

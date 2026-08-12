@@ -83,7 +83,9 @@ export async function replaceSeedData(tx, resetSequence) {
 
   if (resetSequence) {
     try {
-      await tx.run(sql`DELETE FROM sqlite_sequence WHERE name IN ('users', 'posts', 'comments', 'albums', 'photos', 'todos')`);
+      await tx.run(
+        sql`DELETE FROM sqlite_sequence WHERE name IN ('users', 'posts', 'comments', 'albums', 'photos', 'todos')`
+      );
     } catch {
       // sqlite_sequence may not exist
     }

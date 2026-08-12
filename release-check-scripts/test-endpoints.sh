@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+admin_auth_header() {
+  local name=${HEADER_ADMIN_AUTHENTICATION:-Authorization}
+  if [[ "${name,,}" == authorization ]]; then printf "%s: Bearer %s" "$name" "$1"; else printf "%s: %s" "$name" "$1"; fi
+}
 # ==============================================================================
 # Automated API Regression Test Script
 # Purpose: Pre-deployment automated regression testing against a running server
@@ -207,10 +211,10 @@ else
     done
 
     if [ -n "$AUTH_TOKEN" ]; then
-        ORIG_SETTING=$(http_req GET "/api/admin/settings/RATE_LIMIT_ENABLED" "" "Authorization: Bearer $AUTH_TOKEN")
+        ORIG_SETTING=$(http_req GET "/api/admin/settings/RATE_LIMIT_ENABLED" "" "$(admin_auth_header "$AUTH_TOKEN")")
         ORIG_STATUS=$(echo "$ORIG_SETTING" | head -n 1)
         ORIG_VALUE=$(echo "$ORIG_SETTING" | tail -n +2 | jq -r '.value // empty')
-        SET_RES=$(http_req PUT "/api/admin/settings/RATE_LIMIT_ENABLED" '{"value":"false"}' "Authorization: Bearer $AUTH_TOKEN|Content-Type: application/json")
+        SET_RES=$(http_req PUT "/api/admin/settings/RATE_LIMIT_ENABLED" '{"value":"false"}' "$(admin_auth_header "$AUTH_TOKEN")|Content-Type: application/json")
         SET_STATUS=$(echo "$SET_RES" | head -n 1)
         if [ "$SET_STATUS" = "200" ]; then
             log_info "Rate limiting disabled (RATE_LIMIT_ENABLED=false) for this run"
@@ -230,7 +234,7 @@ fi
 restore_rate_limit() {
     if [ "${RATE_LIMIT_OFF:-false}" = "true" ]; then
         log_info "Restoring RATE_LIMIT_ENABLED to '${RATE_LIMIT_ORIG_VALUE}'"
-        http_req PUT "/api/admin/settings/RATE_LIMIT_ENABLED" "{\"value\":\"${RATE_LIMIT_ORIG_VALUE}\"}" "Authorization: Bearer $AUTH_TOKEN|Content-Type: application/json" > /dev/null
+        http_req PUT "/api/admin/settings/RATE_LIMIT_ENABLED" "{\"value\":\"${RATE_LIMIT_ORIG_VALUE}\"}" "$(admin_auth_header "$AUTH_TOKEN")|Content-Type: application/json" > /dev/null
     fi
 }
 trap restore_rate_limit EXIT
@@ -383,10 +387,10 @@ assert_endpoint "POST /api/admin/data/reset rejects unauthenticated (401)" "401"
 
 # Authenticated tests if token is present
 if [ -n "$AUTH_TOKEN" ]; then
-    AUTH_HEADER="Authorization: Bearer $AUTH_TOKEN|Content-Type: application/json"
-    assert_endpoint "GET /api/admin/settings with auth returns full settings list" "200" GET "/api/admin/settings" "" "Authorization: Bearer $AUTH_TOKEN"
-    assert_endpoint "POST /api/admin/data/seed with auth succeeds" "200" POST "/api/admin/data/seed" "" "Authorization: Bearer $AUTH_TOKEN"
-    assert_endpoint "POST /api/admin/data/reset with auth succeeds" "200" POST "/api/admin/data/reset" "" "Authorization: Bearer $AUTH_TOKEN"
+    AUTH_HEADER="$(admin_auth_header "$AUTH_TOKEN")|Content-Type: application/json"
+    assert_endpoint "GET /api/admin/settings with auth returns full settings list" "200" GET "/api/admin/settings" "" "$(admin_auth_header "$AUTH_TOKEN")"
+    assert_endpoint "POST /api/admin/data/seed with auth succeeds" "200" POST "/api/admin/data/seed" "" "$(admin_auth_header "$AUTH_TOKEN")"
+    assert_endpoint "POST /api/admin/data/reset with auth succeeds" "200" POST "/api/admin/data/reset" "" "$(admin_auth_header "$AUTH_TOKEN")"
 fi
 
 # ==============================================================================
