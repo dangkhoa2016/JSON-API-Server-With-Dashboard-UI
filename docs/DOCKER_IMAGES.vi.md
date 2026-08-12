@@ -25,7 +25,7 @@ Image này:
 
 - Chạy server đã biên dịch (`node dist/boot.js`) dưới `tini` với user không phải root.
 - Mở cổng **3000**.
-- Chạy chuẩn bị database + seed đúng một lần khi khởi động lần đầu (`yarn db:prepare`), được kiểm soát bởi biến `SKIP_SEED` và tệp đánh dấu `.seeded` trong `/app/data`.
+- Chuẩn bị database, cấu hình và tài khoản quản trị mỗi lần khởi động; migration còn thiếu được theo dõi trong database. Dữ liệu mẫu chỉ nạp khi đặt `SEED_DATA_ON_STARTUP=true` (`yarn db:prepare`) và tất cả bảng tài nguyên đều trống. `SKIP_SEED=true` bỏ qua bước chuẩn bị.
 - Không đóng gói **bí mật nào**: toàn bộ cấu hình được cung cấp khi chạy qua biến môi trường (Docker build bỏ qua `.env` và `.env` lúc chạy là tùy chọn).
 - Lưu database SQLite và dữ liệu seed dưới `/app/data`; hãy mount volume vào đây để giữ dữ liệu khi tạo lại container.
 
@@ -55,13 +55,17 @@ ARM 32-bit, x86 32-bit, PowerPC, s390x, RISC-V và container Windows gốc nằm
 
 ## Chiến lược tag
 
-Dự án này xuất bản một tag cố định duy nhất:
+Các alias được cập nhật sau khi xuất bản image thành công:
 
-```text
-ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
-```
+| Tag | Ý nghĩa |
+| --- | --- |
+| `latest` | Image đa kiến trúc được xuất bản thành công gần nhất |
+| `v1` | Alias dòng phiên bản v1 |
+| `latest-<SHA7>` | Image theo SHA rút gọn của mã nguồn |
+| `latest-amd64` | Image Linux AMD64 |
+| `latest-arm64` | Image Linux ARM64 |
 
-`latest` luôn phản ánh trạng thái hiện tại của nhánh `main`. Vì đây là tag có thể thay đổi, một triển khai ổn định nên ghim image theo **digest**:
+Workflow xuất bản được kích hoạt thủ công sau khi CI PASS trên đúng SHA của main, nên `latest` có thể cũ hơn main. Để triển khai ổn định, ghim image theo **digest**:
 
 ```bash
 docker buildx imagetools inspect \
@@ -131,12 +135,18 @@ Danh sách nền tảng nên có cả `linux/amd64` và `linux/arm64`.
 
 ## Bước 3 — Build và push image
 
-Build từ cây làm việc `main` hiện tại:
+Build từ checkout `main` sạch có đúng revision đã PASS CI:
 
-````bash
+```bash
 REPOSITORY="https://github.com/dangkhoa2016/JSON-API-Server-With-Dashboard-UI"
 
-docker buildx build \ --platform linux/amd64,linux/arm64 \ --label "org.opencontainers.image.source=$REPOSITORY" \ -t ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest \ --push . ```
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  --label "org.opencontainers.image.source=$REPOSITORY" \
+  --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+  -t ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest \
+  --push .
+```
 
 Ghi chú:
 
@@ -153,7 +163,7 @@ Ghi chú:
 ```bash
 docker buildx imagetools inspect \
   ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
-````
+```
 
 Kết quả nên chứa cả hai:
 
@@ -164,11 +174,13 @@ linux/arm64
 
 Bạn cũng có thể thử pull riêng cho từng kiến trúc trên máy có hỗ trợ hoặc emulation phù hợp:
 
-````bash
+```bash
 docker pull --platform linux/amd64 \
   ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
 
-docker pull --platform linux/arm64 \ ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest ```
+docker pull --platform linux/arm64 \
+  ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
+```
 
 ## Bước 5 — Đặt package GHCR ở chế độ Public
 
@@ -189,7 +201,7 @@ Sau khi đặt package Public, hãy kiểm tra ẩn danh bằng Docker client đ
 ```bash
 docker logout ghcr.io 2>/dev/null || true
 docker pull ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
-````
+```
 
 ## Bước 6 — Chạy image
 
@@ -211,6 +223,7 @@ docker pull ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
 | `DATABASE_URL`                                                            | `file:./data/local.db` | Chuỗi kết nối libSQL (file cục bộ hoặc Turso từ xa)                    |
 | `PORT`                                                                    | `3000`                 | Cổng lắng nghe của server                                              |
 | `SKIP_SEED`                                                               | `false`                | Đặt `true` để bỏ qua bước chuẩn bị cơ sở dữ liệu. Cần có schema trước.               |
+| `SEED_DATA_ON_STARTUP` | `false` | Nạp dữ liệu mẫu trong lần chuẩn bị đầu tiên. |
 | `REDIS_ENABLED`                                                           | `false`                | Bật rate limiting dùng Redis                                           |
 | `REDIS_URL` / `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` / `REDIS_DB`               | —                      | Cấu hình kết nối Redis                                                 |
 | `CACHE_ENABLED` / `CACHE_TTL_SECONDS`                                     | `false` / `300`        | Cache phản hồi tùy chọn                                                |
@@ -280,33 +293,11 @@ Kết quả mong đợi: HTTP `200 OK`.
 
 Sau đó đăng nhập dashboard bằng thông tin admin đã cấu hình.
 
-## Khuyến nghị — Tự động xuất bản bằng GitHub Actions
+## Khuyến nghị — Xuất bản qua GitHub Actions
 
-Với repository GitHub công khai, GitHub Actions tốt hơn việc xuất bản thủ công từ máy phát triển. Workflow có thể dùng `GITHUB_TOKEN` với quyền `packages: write` thay vì lưu PAT cá nhân cho việc xuất bản thông thường của repository.
+Dùng [workflow Publish Docker images](../.github/workflows/publish-docker-images.yml) với `GITHUB_TOKEN` của repository. Push lên `main` chỉ kích hoạt CI; không tự xuất bản image. Sau khi CI của đúng commit trên `main` thành công, chủ repository có thể chạy workflow thủ công từ tab Actions. Workflow từ chối commit không còn là HEAD của `main` hoặc chưa có CI thành công tương ứng, trước khi đăng nhập GHCR.
 
-Mỗi push lên `main` (và mỗi lần chạy `workflow_dispatch` thủ công) đều xuất bản image `latest` đa nền tảng. Workflow:
-
-````yaml
-name: Publish Docker image
-
-on: workflow_dispatch: push: branches: [main]
-
-permissions: contents: read packages: write
-
-jobs: publish: runs-on: ubuntu-latest steps:
-- uses: actions/checkout@v7
-
-- name: Set up QEMU uses: docker/setup-qemu-action@v4
-
-- name: Set up Docker Buildx uses: docker/setup-buildx-action@v4
-
-- name: Log in to GHCR uses: docker/login-action@v4 with: registry: ghcr.io username: ${{ github.actor }} password: ${{ secrets.GITHUB_TOKEN }}
-
-- name: Build and push uses: docker/build-push-action@v7 with: context: . platforms: linux/amd64,linux/arm64 push: true tags: ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest labels: | org.opencontainers.image.source=https://github.com/dangkhoa2016/JSON-API-Server-With-Dashboard-UI org.opencontainers.image.revision=${{ github.sha }} ```
-
-Với workflow production dài hạn, hãy cân nhắc ghim các GitHub Actions của bên thứ ba vào toàn bộ commit SHA thay vì tag phiên bản. GitHub khuyến nghị điều này vì sự ổn định của chuỗi cung ứng.
-
-Sau lần xuất bản đầu tiên của workflow, vẫn phải kiểm tra chế độ hiển thị package GHCR là **Public** nếu cần pull ẩn danh.
+Workflow build manifest đa nền tảng, gắn alias `latest`, `v1`, `latest-<SHA7>` và các alias kiến trúc, rồi kiểm tra digest và metadata OCI. Xác minh package có chế độ Public nếu cần pull ẩn danh.
 
 ## Xử lý sự cố
 
@@ -326,4 +317,3 @@ Sau lần xuất bản đầu tiên của workflow, vẫn phải kiểm tra ch�
 - GitHub package permissions and visibility: https://docs.github.com/packages/learn-github-packages/about-permissions-for-github-packages
 - GitHub Actions Docker publishing: https://docs.github.com/actions/guides/publishing-docker-images
 - Node.js Docker official images: https://hub.docker.com/_/node
-````
