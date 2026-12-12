@@ -25,7 +25,7 @@ The image:
 
 - Runs the compiled server (`node dist/boot.js`) under `tini` with a non-root user.
 - Exposes port **3000**.
-- Runs database preparation + seeding on first boot only (`yarn db:prepare`), gated by the `SKIP_SEED` variable and a `.seeded` marker file in `/app/data`.
+- Runs database, settings and admin preparation on every boot; pending migrations are tracked in the database. Sample data is opt-in with `SEED_DATA_ON_STARTUP=true` (`yarn db:prepare`) and loaded only when all resource tables are empty. `SKIP_SEED=true` skips preparation.
 - Ships **no secrets**: all configuration is provided at run time through environment variables (the Docker build ignores `.env` and the runtime `.env` is optional).
 - Persists the SQLite database and seeds under `/app/data`; mount a volume there to keep data across container recreation.
 
@@ -131,12 +131,18 @@ The platform list should include both `linux/amd64` and `linux/arm64`.
 
 ## Step 3 — Build and push the image
 
-Build from the current `main` working tree:
+Build from a clean `main` checkout whose exact revision has passed CI:
 
-````bash
+```bash
 REPOSITORY="https://github.com/dangkhoa2016/JSON-API-Server-With-Dashboard-UI"
 
-docker buildx build \ --platform linux/amd64,linux/arm64 \ --label "org.opencontainers.image.source=$REPOSITORY" \ -t ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest \ --push . ```
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  --label "org.opencontainers.image.source=$REPOSITORY" \
+  --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+  -t ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest \
+  --push .
+```
 
 Notes:
 
@@ -153,7 +159,7 @@ Do not assume a push produced both architectures. Inspect the published tag:
 ```bash
 docker buildx imagetools inspect \
   ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
-````
+```
 
 The result should contain both:
 
@@ -164,11 +170,13 @@ linux/arm64
 
 You can also explicitly test pulls for each architecture on a machine with suitable native support or emulation:
 
-````bash
+```bash
 docker pull --platform linux/amd64 \
   ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
 
-docker pull --platform linux/arm64 \ ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest ```
+docker pull --platform linux/arm64 \
+  ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
+```
 
 ## Step 5 — Make the GHCR package public
 
@@ -189,7 +197,7 @@ After making the package public, verify anonymously from a logged-out Docker cli
 ```bash
 docker logout ghcr.io 2>/dev/null || true
 docker pull ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
-````
+```
 
 ## Step 6 — Run the image
 
@@ -208,9 +216,10 @@ For the widest cross-platform compatibility, prefer `--env-file` over shell-spec
 | Variable                                                                  | Default                | Purpose                                                            |
 | ------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------ |
 | `ADMIN_USERNAME`                                                          | `admin`                | Username for admin login                                           |
-| `DATABASE_URL`                                                            | `file:./data/local.db` | libSQL connection string (local file or Turso remote)              |
+| `DATABASE_URL`                                                            | `file:./data/local.db` | libSQL connection string (local file validated; remote deployments need compatibility checks)              |
 | `PORT`                                                                    | `3000`                 | Server listen port                                                 |
 | `SKIP_SEED`                                                               | `false`                | Set to `true` to skip database preparation. Supply a migrated database.               |
+| `SEED_DATA_ON_STARTUP` | `false` | Opt into sample data only when all resource tables are empty. |
 | `REDIS_ENABLED`                                                           | `false`                | Enable Redis-backed rate limiting                                  |
 | `REDIS_URL` / `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` / `REDIS_DB`               | —                      | Redis connection settings                                          |
 | `CACHE_ENABLED` / `CACHE_TTL_SECONDS`                                     | `false` / `300`        | Optional response caching                                          |
@@ -272,33 +281,11 @@ Expected result: HTTP `200 OK`.
 
 Then sign in to the dashboard with the configured admin credentials.
 
-## Recommended — Publish automatically with GitHub Actions
+## Recommended — Publish with GitHub Actions
 
-For a public GitHub repository, GitHub Actions is preferable to manually publishing from a developer workstation. The workflow can use `GITHUB_TOKEN` with `packages: write` instead of storing a personal PAT for ordinary repository-owned publishing.
+Use the [Publish Docker images workflow](../.github/workflows/publish-docker-images.yml) with the repository's `GITHUB_TOKEN`. A push to `main` runs CI without automatically publishing an image. After CI passes for the exact commit on `main`, the repository owner can dispatch the workflow from the Actions tab. The workflow rejects revisions that are no longer the main HEAD or lack a matching successful CI run, before logging in to GHCR.
 
-Every push to `main` (and every manual `workflow_dispatch` run) publishes the `latest` multi-platform image. The workflow:
-
-````yaml
-name: Publish Docker image
-
-on: workflow_dispatch: push: branches: [main]
-
-permissions: contents: read packages: write
-
-jobs: publish: runs-on: ubuntu-latest steps:
-- uses: actions/checkout@v7
-
-- name: Set up QEMU uses: docker/setup-qemu-action@v4
-
-- name: Set up Docker Buildx uses: docker/setup-buildx-action@v4
-
-- name: Log in to GHCR uses: docker/login-action@v4 with: registry: ghcr.io username: ${{ github.actor }} password: ${{ secrets.GITHUB_TOKEN }}
-
-- name: Build and push uses: docker/build-push-action@v7 with: context: . platforms: linux/amd64,linux/arm64 push: true tags: ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest labels: | org.opencontainers.image.source=https://github.com/dangkhoa2016/JSON-API-Server-With-Dashboard-UI org.opencontainers.image.revision=${{ github.sha }} ```
-
-For long-lived production workflows, consider pinning third-party GitHub Actions to full commit SHAs instead of moving version tags. GitHub explicitly recommends this for supply-chain stability.
-
-After the first workflow publish, still verify that the GHCR package visibility is **Public** if anonymous pulls are required.
+The workflow builds a multi-platform manifest, applies the `latest`, `v1`, `latest-<SHA7>` and architecture aliases, and verifies the digest and OCI metadata. Confirm Public package visibility if anonymous pulls are required.
 
 ## Troubleshooting
 
@@ -318,4 +305,3 @@ After the first workflow publish, still verify that the GHCR package visibility 
 - GitHub package permissions and visibility: https://docs.github.com/packages/learn-github-packages/about-permissions-for-github-packages
 - GitHub Actions Docker publishing: https://docs.github.com/actions/guides/publishing-docker-images
 - Node.js Docker official images: https://hub.docker.com/_/node
-````

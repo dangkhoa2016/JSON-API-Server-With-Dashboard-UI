@@ -36,7 +36,7 @@ CORS_ORIGINS=http://localhost:3000
 ```
 
 ```bash
-yarn db:push
+yarn db:migrate
 yarn db:seed
 yarn db:seed:settings
 yarn db:seed:admin
@@ -55,12 +55,12 @@ curl -fsS 'http://localhost:3000/api/posts?_page=1&_limit=3'
 ## Điểm nổi bật
 
 - **Giao diện Vue 3 SPA hoàn chỉnh** — 14 components, 8 trang, chế độ tối, bố cục responsive, thông báo toast, và bảng quản trị settings. Không chỉ là API — một giao diện quản lý trọn vẹn.
-- **Hai mặt API, một business logic** — REST (`/api/:resource`) và tRPC (`trpc.json.*`) cùng ủy thác vào cùng một thủ tục đã được định kiểu. Viết một lần, dùng từ bất kỳ client nào.
-- **An toàn kiểu dữ liệu từ đầu đến cuối** — TypeScript 6 ở cả hai phía, tRPC kết nối mà không cần sinh code, Zod xác thực ở mọi ranh giới. Không có khoảng trống kiểu giữa database và UI.
-- **Kiểm thử** — Vitest kiểm tra API, cơ sở dữ liệu và giao diện. Playwright kiểm tra luồng quản trị trong trình duyệt.
-- **Drizzle ORM với libSQL (tương thích Turso)** — Bắt đầu với SQLite cục bộ, mở rộng lên Turso distributed database. Cùng code, không cần viết lại.
+- **Hai mặt API, dùng chung logic tài nguyên** — REST (`/api/:resource`) và tRPC (`trpc.json.*`) dùng chung resource handlers và database, với cơ chế validation và contract phản hồi riêng.
+- **API và Dashboard có kiểu dữ liệu** — TypeScript, tRPC và Zod hỗ trợ client calls có kiểu và validation request tại runtime.
+- **Kiểm thử** — Vitest kiểm tra API, cơ sở dữ liệu và giao diện. Playwright kiểm tra luồng quản trị và tài nguyên trong trình duyệt.
+- **Drizzle ORM với libSQL** — SQLite cục bộ là cấu hình lưu trữ đã được kiểm chứng. Triển khai libSQL từ xa cần xác minh tương thích riêng.
 - **Giới hạn tần suất đa tầng với circuit breaker** — Lua script nguyên tử trên Redis, chặn tăng dần (5 phút → 20 phút → 1 giờ), dự phòng bằng bộ nhớ LRU (10.000 mục). Circuit breaker mở sau 3 lỗi Redis (30 giây); không gửi lại lệnh rate-limit đã lỗi. Chi phí theo phương thức: GET=1, POST/PUT/PATCH=2, DELETE=3.
-- **Docker sẵn sàng sản xuất** — Build đa tầng, chạy với user không phải root, tự động migration + seeding khi khởi động, toàn bộ cấu hình qua biến môi trường.
+- **Đóng gói Docker** — Build đa tầng, chạy với user không phải root, áp dụng migration còn thiếu và chuẩn bị cấu hình/tài khoản quản trị khi khởi động, dữ liệu mẫu tùy chọn và cấu hình qua biến môi trường.
 - **Trải nghiệm phát triển chuyên nghiệp** — Husky pre-commit hooks, commitlint (conventional commits), lint-staged tự động định dạng code, GitHub Actions CI ma trận trên Node 22/24/26, tự động kiểm tra coverage (ngưỡng 80%), Dependabot cập nhật dependency, Playwright E2E browser tests, và sinh changelog.
 
 ---
@@ -88,7 +88,9 @@ curl -fsS 'http://localhost:3000/api/posts?_page=1&_limit=3'
 
 ## Kiến trúc
 
-Vue gọi tRPC qua Hono. Các tuyến REST gọi cùng thủ tục tRPC để đọc và ghi SQLite qua Drizzle. Xem [tài liệu kỹ thuật](docs/TECHNICAL.vi.md) để biết sơ đồ, cấu trúc thư mục và cách kết nối Redis.
+Vue gọi tRPC qua Hono. Các route REST dùng chung resource handlers với tRPC và áp dụng validation riêng cho thao tác ghi REST. Xem [tài liệu kỹ thuật](docs/TECHNICAL.vi.md) để biết sơ đồ, cấu trúc thư mục và cách kết nối Redis.
+
+Dashboard là ứng dụng full-stack độc lập; không thể thay backend bằng một trong hai API đồng hành chỉ bằng cách đổi URL.
 
 ## Biến môi trường
 
@@ -110,7 +112,7 @@ Tệp [`.env.example`](.env.example) liệt kê cấu hình phát triển. Produ
 | `yarn check`            | vue-tsc kiểm tra kiểu                                 |
 | `yarn db:generate`      | Sinh migration Drizzle                                |
 | `yarn db:migrate`       | Áp dụng migration                                     |
-| `yarn db:push`          | Đẩy schema trực tiếp                                  |
+| `yarn db:push`          | Đẩy schema trực tiếp (chỉ database thử nghiệm)                                  |
 | `yarn db:prepare`       | Chạy seed scripts đã biên dịch (Docker entrypoint)    |
 | `yarn db:seed`          | Nạp dữ liệu từ JSONPlaceholder                        |
 | `yarn db:seed:settings` | Nạp bảng settings                                     |
@@ -140,11 +142,17 @@ curl -fsS 'http://localhost:3000/api/todos?_page=1&_limit=1'
 | `GET`    | `/api/:resource`     | Danh sách (`_page`, `_limit`, `_sort`, `_order`, `q`, `*field*`) |
 | `GET`    | `/api/:resource/:id` | Lấy một mục                                                      |
 | `POST`   | `/api/:resource`     | Tạo mới                                                          |
-| `PUT`    | `/api/:resource/:id` | Cập nhật các trường được gửi lên                                                 |
+| `PUT`    | `/api/:resource/:id` | Thay thế bản ghi (trường bị bỏ qua dùng giá trị mặc định)                                                 |
 | `PATCH`  | `/api/:resource/:id` | Cập nhật một phần                                                |
 | `DELETE` | `/api/:resource/:id` | Xóa                                                              |
 
 Tài nguyên hỗ trợ: `users`, `posts`, `comments`, `albums`, `photos`, `todos`.
+
+Request lấy danh sách mặc định dùng `DEFAULT_PAGE_SIZE=10` và tối đa `MAX_PAGE_SIZE=100`. Cả hai có thể cấu hình. Dashboard yêu cầu 25 mục mỗi trang; giữ giới hạn tối đa ít nhất 25 cho giao diện chuẩn. REST cũng hỗ trợ offset `_start` và `_end`. Khoảng phân trang không hợp lệ và body JSON không phải object trả HTTP 400; trường không xác định hoặc sai kiểu dữ liệu trả HTTP 422.
+
+Các route lồng nhau: `/api/users/:id/posts`, `/api/users/:id/albums`, `/api/users/:id/todos`, `/api/posts/:id/comments` và `/api/albums/:id/photos`. Query khóa ngoại mâu thuẫn với tài nguyên cha trả danh sách rỗng.
+
+Hai API độc lập trả mảng; API Dashboard giữ cấu trúc `{ data, total }`, cơ chế xác thực quản trị và contract tRPC riêng. REST PUT thay thế bản ghi; PATCH và tRPC update cập nhật từng phần. Xung đột khóa ngoại hoặc tính duy nhất trả 409; xóa bản ghi không tồn tại trả 404. Dashboard còn hỗ trợ sắp xếp nhiều cột phân tách bằng dấu phẩy và bộ lọc ký tự đại diện `*`; hai API độc lập hỗ trợ một cột sắp xếp và bộ lọc chính xác. Các khác biệt này có chủ đích; không thể thay thế trực tiếp các bản triển khai.
 
 ### tRPC Procedures (dưới `/api/trpc`)
 
@@ -188,11 +196,11 @@ yarn test:watch
 yarn test:e2e
 ```
 
-Vitest chạy 70 tệp kiểm thử cho API, cơ sở dữ liệu, script và giao diện. Playwright chạy một tệp riêng cho luồng quản trị. CI yêu cầu độ bao phủ lần lượt là 80% câu lệnh, 75% nhánh, 80% hàm và 80% dòng.
+Vitest kiểm tra API, cơ sở dữ liệu, script và giao diện. Playwright kiểm tra quản trị, CRUD, tìm kiếm, sắp xếp, phân trang và giao diện mobile. CI yêu cầu độ bao phủ lần lượt là 80% câu lệnh, 75% nhánh, 80% hàm và 80% dòng.
 
 Backend tests dùng SQLite trong bộ nhớ (`:memory:`) và nạp dữ liệu tổng hợp mỗi test. Frontend tests giả lập tRPC calls, Vue Router, và Lucide icons để kiểm thử component độc lập. E2E tests khởi động toàn bộ ứng dụng qua Vite dev server và chạy trên trình duyệt thật.
 
-Để chạy Playwright, cài Chromium bằng `yarn playwright install chromium` và dùng cơ sở dữ liệu kiểm thử riêng theo [cấu hình E2E trong CI](.github/workflows/ci.yml). Dừng máy chủ phát triển ở cổng 3000 trước khi chạy bộ kiểm thử.
+Để chạy Playwright, cài Chromium bằng `yarn playwright install --with-deps chromium` và dùng cơ sở dữ liệu kiểm thử riêng theo [cấu hình E2E trong CI](.github/workflows/ci.yml). Dừng máy chủ phát triển ở cổng 3000 trước khi chạy bộ kiểm thử.
 
 ---
 
@@ -243,7 +251,7 @@ curl -fsS --retry 20 --retry-connrefused http://localhost:3000/api/health
 docker compose up
 ```
 
-Image dùng Node.js 26 Alpine với build nhiều giai đoạn. Lần khởi động đầu, entrypoint chạy `yarn db:prepare` để áp dụng migration và nạp dữ liệu, cài đặt và tài khoản quản trị. Nếu dùng `SKIP_SEED=true`, hãy cung cấp cơ sở dữ liệu đã có schema và tự chuẩn bị các cài đặt cần dùng. Volume giữ lại dữ liệu và mốc khởi tạo qua các lần chạy.
+Image dùng Node.js 26 Alpine với build nhiều giai đoạn. Mỗi lần khởi động, entrypoint chạy `yarn db:prepare` để áp dụng migration còn thiếu, khởi tạo cấu hình và tài khoản quản trị chưa có. Đặt `SEED_DATA_ON_STARTUP=true` nếu muốn tải dữ liệu mẫu bên ngoài khi tất cả bảng tài nguyên đều trống. Nếu dùng `SKIP_SEED=true`, hãy cung cấp cơ sở dữ liệu đã có schema và tự chuẩn bị các cài đặt cần dùng. Volume giữ lại dữ liệu và lịch sử migration qua các lần chạy. Sao lưu cơ sở dữ liệu hiện có trước khi nâng cấp; khóa ngoại không hợp lệ hoặc username trùng lặp khiến migration thất bại mà không xóa dữ liệu.
 
 Xem [hướng dẫn image Docker](docs/DOCKER_IMAGES.vi.md) để chọn tag và cấu hình triển khai.
 

@@ -36,7 +36,7 @@ CORS_ORIGINS=http://localhost:3000
 ```
 
 ```bash
-yarn db:push
+yarn db:migrate
 yarn db:seed
 yarn db:seed:settings
 yarn db:seed:admin
@@ -55,12 +55,12 @@ curl -fsS 'http://localhost:3000/api/posts?_page=1&_limit=3'
 ## Highlights
 
 - **Full Vue 3 SPA dashboard** — 14 components, 8 pages, dark mode, responsive layout, toast notifications, and admin settings panel. Not just an API — a complete management UI.
-- **Dual API surface, single business logic** — REST (`/api/:resource`) and tRPC (`trpc.json.*`) both delegate to the same typed procedures. Write once, consume from any client.
-- **End-to-end type safety** — TypeScript 6 on both sides, tRPC bridges the gap without code generation, Zod validates at every boundary. Zero type gaps between database and UI.
-- **Testing** — Vitest covers the API, database, and interface. Playwright exercises the admin workflow in a browser.
-- **Drizzle ORM with libSQL (Turso-compatible)** — Start with local SQLite, scale to a distributed Turso database. Same code, zero rewrite.
+- **Dual API surface, shared resource logic** — REST (`/api/:resource`) and tRPC (`trpc.json.*`) share resource handlers and the database, with distinct request validation and response contracts.
+- **Typed API and dashboard** — TypeScript, tRPC and Zod support typed client calls and runtime request validation.
+- **Testing** — Vitest covers the API, database, and interface. Playwright exercises admin and resource workflows in a browser.
+- **Drizzle ORM with libSQL** — Local SQLite is the validated storage configuration. Remote libSQL deployments require separate compatibility validation.
 - **Multi-tier rate limiting with circuit breaker** — Redis-backed Lua scripting for atomic counting and progressive blocking (5m→20m→1h), with an in-memory LRU fallback (10k entries). Circuit breaker opens after 3 Redis failures (30s); failed rate-limit commands are not replayed. Request cost weighting: GET=1, POST/PUT/PATCH=2, DELETE=3.
-- **Production-hardened Docker** — Multi-stage build, non-root user, automatic migration + seeding on startup, all config via environment variables.
+- **Docker packaging** — Multi-stage build, non-root user, pending migrations and settings/admin preparation on startup, with optional sample data and environment configuration.
 - **Professional developer experience** — Husky pre-commit hooks, commitlint (conventional commits), lint-staged auto-formatting, GitHub Actions CI matrix across Node 22/24/26, automated coverage enforcement (80% threshold), Dependabot dependency updates, Playwright E2E browser tests, and changelog generation.
 
 ---
@@ -88,7 +88,7 @@ curl -fsS 'http://localhost:3000/api/posts?_page=1&_limit=3'
 
 ## Architecture
 
-Vue calls tRPC over Hono. REST routes use the same tRPC procedures to read and write SQLite through Drizzle. See the [technical guide](docs/TECHNICAL.md) for diagrams, project structure, and Redis integration.
+Vue calls tRPC over Hono. REST routes share resource handlers with tRPC and apply REST-specific validation to mutations. The dashboard is a standalone full-stack application; it does not use either companion API as a drop-in backend. See the [technical guide](docs/TECHNICAL.md) for diagrams, project structure, and Redis integration.
 
 ## Environment Variables
 
@@ -110,7 +110,7 @@ The [`.env.example`](.env.example) file lists local development settings. Produc
 | `yarn check`            | vue-tsc type checking                                     |
 | `yarn db:generate`      | Generate Drizzle migrations                               |
 | `yarn db:migrate`       | Apply migrations                                          |
-| `yarn db:push`          | Push schema directly                                      |
+| `yarn db:push`          | Push schema directly (disposable databases only)                                      |
 | `yarn db:prepare`       | Run compiled seed scripts (Docker entrypoint)             |
 | `yarn db:seed`          | Seed main data from JSONPlaceholder                       |
 | `yarn db:seed:settings` | Seed settings table                                       |
@@ -140,11 +140,17 @@ curl -fsS 'http://localhost:3000/api/todos?_page=1&_limit=1'
 | `GET`    | `/api/:resource`     | List items (`_page`, `_limit`, `_sort`, `_order`, `q`, `*field*`) |
 | `GET`    | `/api/:resource/:id` | Get single item                                                   |
 | `POST`   | `/api/:resource`     | Create item                                                       |
-| `PUT`    | `/api/:resource/:id` | Update the supplied fields                                                      |
+| `PUT`    | `/api/:resource/:id` | Replace the resource (omitted fields use defaults)                                                      |
 | `PATCH`  | `/api/:resource/:id` | Partial update                                                    |
 | `DELETE` | `/api/:resource/:id` | Delete item                                                       |
 
 Supported resources: `users`, `posts`, `comments`, `albums`, `photos`, `todos`.
+
+Collection requests default to `DEFAULT_PAGE_SIZE=10` and are bounded by `MAX_PAGE_SIZE=100`. Both settings are configurable. The dashboard requests 25 items per page; keep the maximum at least 25 for the standard UI. REST also accepts `_start` and `_end` offsets. Invalid pagination ranges return HTTP 400, as do non-object JSON bodies; unknown or invalid resource fields return HTTP 422.
+
+Nested collection routes: `/api/users/:id/posts`, `/api/users/:id/albums`, `/api/users/:id/todos`, `/api/posts/:id/comments`, and `/api/albums/:id/photos`. A conflicting foreign-key query returns an empty collection.
+
+The companion standalone APIs return arrays; this dashboard API retains `{ data, total }` and its own admin authentication and tRPC contracts. REST PUT replaces the resource; PATCH and tRPC update are partial. Foreign key and uniqueness conflicts return 409; deleting a missing record returns 404. Dashboard also supports comma-separated multi-column sorting and wildcard filters with `*`; the standalone APIs support one sort column and exact filters. These differences are intentional; the implementations are not interchangeable.
 
 ### tRPC Procedures (under `/api/trpc`)
 
@@ -188,11 +194,11 @@ yarn test:watch
 yarn test:e2e
 ```
 
-Vitest runs 70 test files for the API, database, scripts, and interface. Playwright runs a separate spec for the admin workflow. CI requires 80% statements, 75% branches, 80% functions, and 80% lines.
+Vitest covers the API, database, scripts, and interface. Playwright covers admin, CRUD, search, sorting, pagination, and mobile layout. CI requires 80% statements, 75% branches, 80% functions, and 80% lines.
 
 Backend tests use an in-memory SQLite database and seed synthetic data per test. Frontend tests mock tRPC calls, Vue Router, and Lucide icons for isolated component testing. E2E tests start the full application via Vite dev server and run against a real browser.
 
-For Playwright, install Chromium with `yarn playwright install chromium` and use a dedicated test database as shown in the [CI E2E setup](.github/workflows/ci.yml). Stop the development server on port 3000 before running the suite.
+For Playwright, install Chromium with `yarn playwright install --with-deps chromium` and use a dedicated test database as shown in the [CI E2E setup](.github/workflows/ci.yml). Stop the development server on port 3000 before running the suite.
 
 ---
 
@@ -243,7 +249,7 @@ Set `APP_SECRET`, `ADMIN_PASSWORD`, and `CORS_ORIGINS` in your shell or in `.env
 docker compose up
 ```
 
-The image uses a multi-stage Node.js 26 Alpine build. On first startup the entrypoint runs `yarn db:prepare` to apply migrations and load data, settings, and the admin account. With `SKIP_SEED=true`, provide a database with the schema already applied and configure any settings you need. The volume preserves the data and initialization marker across runs.
+The image uses a multi-stage Node.js 26 Alpine build. On each startup the entrypoint runs `yarn db:prepare` to apply pending migrations and initialize missing settings and the admin account. Set `SEED_DATA_ON_STARTUP=true` to opt into external sample data when all resource tables are empty. With `SKIP_SEED=true`, provide a database with the schema already applied and configure any settings you need. The volume preserves data and the migration history across runs. Back up existing databases before upgrading; invalid foreign keys or duplicate usernames cause migration failure without deleting data.
 
 See the [Docker image guide](docs/DOCKER_IMAGES.md) for tags and deployment configuration.
 
