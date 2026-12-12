@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { getDb } from "../queries/connection";
 import {
   eq,
@@ -56,10 +57,12 @@ function buildWhereConditions(
       key === "_order" ||
       key === "_limit" ||
       key === "_page" ||
+      key === "_start" ||
+      key === "_end" ||
       key === "q"
     )
       continue;
-    const column = columns[key];
+    const column = Object.hasOwn(columns, key) ? columns[key] : undefined;
     if (!column) continue;
     if (typeof value === "string" && value.includes("*")) {
       const escaped = value.replace(/[\\%_]/g, "\\$&").replace(/\*/g, "%");
@@ -67,7 +70,14 @@ function buildWhereConditions(
         sql`${column} LIKE ${sql.param(escaped)} ESCAPE ${sql.raw("'\\'")}`
       );
     } else {
-      conditions.push(eq(column, isNaN(Number(value)) ? value : Number(value)));
+      if (column.dataType === "boolean") {
+        if (["true", "1", "false", "0"].includes(value)) conditions.push(eq(column, value === "true" || value === "1"));
+        else conditions.push(sql`1 = 0`);
+      } else {
+        const parsed = column.dataType === "number" ? Number(value) : value;
+        if (column.dataType === "number" && (value.trim() === "" || !Number.isFinite(parsed))) conditions.push(sql`1 = 0`);
+        else conditions.push(eq(column, parsed));
+      }
     }
   }
   return conditions;
@@ -83,6 +93,8 @@ export async function handleList<T>(
     order?: string;
     limit?: number;
     page?: number;
+    start?: number;
+    end?: number;
     q?: string;
   },
   searchFields?: string[]
@@ -125,27 +137,31 @@ export async function handleList<T>(
     }
 
     // Sorting
+    const columns = getTableColumns(table);
+    const ordering: SQL[] = [];
     if (input.sort) {
       const fields = input.sort.split(",");
       const orders = input.order?.split(",") || [];
-      const columns = getTableColumns(table);
       for (let i = 0; i < fields.length; i++) {
         const field = fields[i];
         const dir = (orders[i] || "asc").toLowerCase();
-        const column = columns[field];
+        const column = Object.hasOwn(columns, field) ? columns[field] : undefined;
         if (column) {
-          dataQuery = dataQuery.orderBy(
-            dir === "desc" ? desc(column) : asc(column)
-          );
+          ordering.push(dir === "desc" ? desc(column) : asc(column));
         }
       }
     }
 
     // Pagination
-    if (input.limit) {
-      const page = input.page || 1;
-      dataQuery = dataQuery.limit(input.limit).offset((page - 1) * input.limit);
-    }
+    ordering.push(asc(columns.id));
+    dataQuery = dataQuery.orderBy(...ordering);
+    const max = env.maxPageSize ?? 100;
+    const limit = Math.min(input.limit ?? env.defaultPageSize ?? 10, max);
+    const offset = input.start ?? (input.end !== undefined ? 0 : Math.min(Number.MAX_SAFE_INTEGER, ((input.page ?? 1) - 1) * limit));
+    const size = input.start !== undefined || input.end !== undefined
+      ? Math.min(input.end === undefined ? max : input.end - offset, max)
+      : limit;
+    dataQuery = dataQuery.limit(size).offset(offset);
 
     const data = await dataQuery;
     return { data: data as T[], total };
@@ -191,6 +207,22 @@ export async function handleGetById<T>(
   return tryCache<T | null>(cacheK, () => selectById<T>(table, id));
 }
 
+async function writeResource<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    let cause: unknown = error;
+    while (cause instanceof Error) {
+      const code = (cause as Error & { code?: string }).code;
+      if (code === "SQLITE_CONSTRAINT" || code?.startsWith("SQLITE_CONSTRAINT_")) {
+        throw new TRPCError({ code: "CONFLICT", message: "Resource conflict" });
+      }
+      cause = cause.cause;
+    }
+    throw error;
+  }
+}
+
 // Generic create
 export async function handleCreate<T>(
   resource: string,
@@ -198,7 +230,7 @@ export async function handleCreate<T>(
   data: Record<string, unknown>
 ): Promise<T> {
   const db = getDb();
-  const result = (await db
+  const result = await writeResource(() => db
     .insert(table)
     .values(data)
     .returning({ id: getTableColumns(table).id })) as { id: number }[];
@@ -217,10 +249,11 @@ export async function handleUpdate<T>(
   data: Record<string, unknown>
 ): Promise<T | null> {
   const db = getDb();
-  await db
+  if (Object.keys(data).length === 0) return selectById<T>(table, id);
+  await writeResource(() => db
     .update(table)
     .set(data)
-    .where(eq(getTableColumns(table).id, id));
+    .where(eq(getTableColumns(table).id, id)));
   await invalidateCache(`cache:${resource}:*`);
   return selectById<T>(table, id);
 }
@@ -232,8 +265,15 @@ export async function handleDelete(
   id: number
 ): Promise<boolean> {
   const db = getDb();
-  await db.delete(table).where(eq(getTableColumns(table).id, id));
-  await invalidateCache(`cache:${resource}:*`);
+  const deleted = await db.delete(table).where(eq(getTableColumns(table).id, id))
+    .returning({ id: getTableColumns(table).id });
+  if (!deleted.length) return false;
+  const descendants: Record<string, string[]> = {
+    users: ["posts", "comments", "albums", "photos", "todos"],
+    posts: ["comments"],
+    albums: ["photos"],
+  };
+  await Promise.all([resource, ...(descendants[resource] ?? [])].map(name => invalidateCache(`cache:${name}:*`)));
   return true;
 }
 
@@ -247,5 +287,7 @@ export const listInputSchema = z.object({
   order: z.string().optional(),
   limit: z.number().int().positive().optional(),
   page: z.number().int().positive().optional(),
+  start: z.number().int().nonnegative().optional(),
+  end: z.number().int().nonnegative().optional(),
   q: z.string().optional(),
-});
+}).refine(input => input.end === undefined || input.end >= (input.start ?? 0), { message: "Invalid pagination range" });

@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { TRPCError } from "@trpc/server";
+import { ZodError } from "zod";
 import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import type { HttpBindings } from "@hono/node-server";
@@ -10,7 +12,7 @@ import { rateLimitMiddleware } from "./lib/ratelimit";
 import { toHttpError } from "./lib/httpError";
 import { bodyLimit } from "./lib/bodyLimit";
 import { getClientIp } from "./lib/ratelimit/ipUtils";
-import { VALID_RESOURCES } from "./jsonServerRouter";
+import { VALID_RESOURCES, writeRestResource } from "./jsonServerRouter";
 import type { Context } from "hono";
 import { serveStaticFiles } from "./lib/vite";
 import { getDb } from "./queries/connection";
@@ -27,8 +29,6 @@ type Resource = (typeof VALID_RESOURCES)[number];
 interface ResourceHandler {
   list: (input: Record<string, unknown>) => Promise<unknown>;
   getById: (input: { id: number }) => Promise<unknown>;
-  create: (input: unknown) => Promise<unknown>;
-  update: (input: { id: number; data: unknown }) => Promise<unknown>;
   delete: (input: { id: number }) => Promise<boolean>;
 }
 
@@ -38,6 +38,22 @@ function createJsonCaller(c: Context) {
     resHeaders: new Headers(),
     clientIp: contextClientIp(c),
   });
+}
+
+function paginationParam(value: string | undefined): number | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid pagination parameter" });
+  }
+  return Number(value);
+}
+
+async function resourceBody(c: Context): Promise<Record<string, unknown>> {
+  const body: unknown = await c.req.json();
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "JSON body must be an object" });
+  }
+  return body as Record<string, unknown>;
 }
 
 function getJsonCaller(c: Context) {
@@ -56,16 +72,14 @@ function getJsonCaller(c: Context) {
         filters,
         sort: filters._sort,
         order: filters._order,
-        limit: filters._limit ? parseInt(filters._limit) : undefined,
-        page: filters._page ? parseInt(filters._page) : undefined,
+        limit: paginationParam(filters._limit),
+        page: paginationParam(filters._page),
+        start: paginationParam(filters._start),
+        end: paginationParam(filters._end),
         q: filters.q,
       }),
     getById: (resource: Resource, id: number) =>
       handlers[resource].getById({ id }),
-    create: (resource: Resource, body: unknown) =>
-      handlers[resource].create(body),
-    update: (resource: Resource, id: number, body: unknown) =>
-      handlers[resource].update({ id, data: body }),
     delete: (resource: Resource, id: number) =>
       handlers[resource].delete({ id }),
   };
@@ -241,8 +255,8 @@ app.get("/api/:resource", async c => {
 app.get("/api/:resource/:id", async c => {
   try {
     const resource = c.req.param("resource");
-    const id = parseInt(c.req.param("id"));
-    if (!validateResource(resource) || isNaN(id))
+    const id = /^-?\d+$/.test(c.req.param("id")) ? Number(c.req.param("id")) : NaN;
+    if (!validateResource(resource) || !Number.isSafeInteger(id))
       return c.json({ error: "Not found" }, 404);
 
     const api = getJsonCaller(c);
@@ -258,16 +272,43 @@ app.get("/api/:resource/:id", async c => {
   }
 });
 
+const nestedResources: Record<string, Partial<Record<Resource, string>>> = {
+  users: { posts: "userId", albums: "userId", todos: "userId" },
+  posts: { comments: "postId" },
+  albums: { photos: "albumId" },
+};
+
+app.get("/api/:resource/:id/:child", async c => {
+  try {
+    const parent = c.req.param("resource");
+    const child = c.req.param("child");
+    const rawId = c.req.param("id");
+    const id = /^-?\d+$/.test(rawId) ? Number(rawId) : NaN;
+    const foreignKey = validateResource(parent) && validateResource(child) ? nestedResources[parent]?.[child] : undefined;
+    if (!validateResource(parent) || !validateResource(child) || !foreignKey || !Number.isSafeInteger(id))
+      return c.json({ error: "Not found" }, 404);
+    if (!await getJsonCaller(c).getById(parent, id)) return c.json({ error: "Not found" }, 404);
+    const filters = c.req.query();
+    const supplied = filters[foreignKey];
+    if (supplied !== undefined && (!/^-?\d+$/.test(supplied) || Number(supplied) !== id))
+      return c.json({ data: [], total: 0 });
+    return c.json(await getJsonCaller(c).list(child, { ...filters, [foreignKey]: String(id) }));
+  } catch (err) {
+    const { status, body } = toHttpError(err);
+    return c.json(body, status as import("hono/utils/http-status").ContentfulStatusCode);
+  }
+});
+
 app.post("/api/:resource", async c => {
   try {
     const resource = c.req.param("resource");
     if (!validateResource(resource))
       return c.json({ error: "Resource not found" }, 404);
 
-    const api = getJsonCaller(c);
-    const result = await api.create(resource, await c.req.json());
+    const result = await writeRestResource(resource, await resourceBody(c));
     return c.json(result, 201);
   } catch (err) {
+    if (err instanceof ZodError || (err instanceof TRPCError && err.cause instanceof ZodError)) return c.json({ error: "Invalid resource fields" }, 422);
     const { status, body } = toHttpError(err);
     return c.json(
       body,
@@ -279,15 +320,15 @@ app.post("/api/:resource", async c => {
 app.put("/api/:resource/:id", async c => {
   try {
     const resource = c.req.param("resource");
-    const id = parseInt(c.req.param("id"));
-    if (!validateResource(resource) || isNaN(id))
+    const id = /^-?\d+$/.test(c.req.param("id")) ? Number(c.req.param("id")) : NaN;
+    if (!validateResource(resource) || !Number.isSafeInteger(id))
       return c.json({ error: "Not found" }, 404);
 
-    const api = getJsonCaller(c);
-    const result = await api.update(resource, id, await c.req.json());
+    const result = await writeRestResource(resource, await resourceBody(c), id, true);
     if (!result) return c.json({ error: "Not found" }, 404);
     return c.json(result);
   } catch (err) {
+    if (err instanceof ZodError || (err instanceof TRPCError && err.cause instanceof ZodError)) return c.json({ error: "Invalid resource fields" }, 422);
     const { status, body } = toHttpError(err);
     return c.json(
       body,
@@ -299,16 +340,15 @@ app.put("/api/:resource/:id", async c => {
 app.patch("/api/:resource/:id", async c => {
   try {
     const resource = c.req.param("resource");
-    const id = parseInt(c.req.param("id"));
-    if (!validateResource(resource) || isNaN(id))
+    const id = /^-?\d+$/.test(c.req.param("id")) ? Number(c.req.param("id")) : NaN;
+    if (!validateResource(resource) || !Number.isSafeInteger(id))
       return c.json({ error: "Not found" }, 404);
 
-    const api = getJsonCaller(c);
-    // Drizzle's .set() only updates columns present in the body — partial merge by default
-    const result = await api.update(resource, id, await c.req.json());
+    const result = await writeRestResource(resource, await resourceBody(c), id);
     if (!result) return c.json({ error: "Not found" }, 404);
     return c.json(result);
   } catch (err) {
+    if (err instanceof ZodError || (err instanceof TRPCError && err.cause instanceof ZodError)) return c.json({ error: "Invalid resource fields" }, 422);
     const { status, body } = toHttpError(err);
     return c.json(
       body,
@@ -320,13 +360,13 @@ app.patch("/api/:resource/:id", async c => {
 app.delete("/api/:resource/:id", async c => {
   try {
     const resource = c.req.param("resource");
-    const id = parseInt(c.req.param("id"));
-    if (!validateResource(resource) || isNaN(id))
+    const id = /^-?\d+$/.test(c.req.param("id")) ? Number(c.req.param("id")) : NaN;
+    if (!validateResource(resource) || !Number.isSafeInteger(id))
       return c.json({ error: "Not found" }, 404);
 
     const api = getJsonCaller(c);
-    await api.delete(resource, id);
-    return c.body(null, 204);
+    if (!await api.delete(resource, id)) return c.json({ error: "Not found" }, 404);
+    return c.json({});
   } catch (err) {
     const { status, body } = toHttpError(err);
     return c.json(

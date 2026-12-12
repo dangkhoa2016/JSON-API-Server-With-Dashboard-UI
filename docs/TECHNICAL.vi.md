@@ -64,14 +64,14 @@ bin/ → vite.config.ts (dev) hoặc node dist/boot.js (production)
          Hono Server (api/boot.ts)
            ├── CORS middleware (cần origin cụ thể trong production)
            ├── Body size limiter (50 MB — stream với phát hiện body không đọc được)
-           ├── Rate limiter middleware (/api/* — atomic Lua counting and blocking / in-memory LRU)
+           ├── Rate limiter middleware (/api/* — đếm và chặn bằng Lua nguyên tử / in-memory LRU)
            ├── tRPC handler (/api/trpc/*)
            ├── REST compatibility routes (/api/:resource)
            ├── Admin REST routes (/api/admin/...)
            └── Static files (production only)
 ```
 
-**Entrypoint Docker** (`docker-entrypoint.sh`): Khi khởi động lần đầu (không có `/app/data/.seeded`), chạy `yarn db:prepare` thực thi `dist/db/prepare.js` đã biên dịch — áp dụng tất cả migration từ `db/migrations/` và seed database. Seed được biên dịch sẵn trong `yarn build` qua `scripts/build-seeds.sh` (esbuild bundle `db/seed.js`, `db/seed-settings.js`, `db/seed-admin.js` vào `dist/db/`).
+**Entrypoint Docker** (`docker-entrypoint.sh`): Mỗi lần khởi động trừ khi `SKIP_SEED=true`, chạy `yarn db:prepare` thực thi `dist/db/prepare.js` đã biên dịch — áp dụng migration còn thiếu từ `db/migrations/` trong transaction, khởi tạo cấu hình và tài khoản quản trị. Dữ liệu mẫu chỉ được nạp khi đặt `SEED_DATA_ON_STARTUP=true` và tất cả bảng tài nguyên đều trống. Seed được biên dịch sẵn trong `yarn build` qua `scripts/build-seeds.sh` (esbuild bundle `db/seed.js`, `db/seed-settings.js`, `db/seed-admin.js` vào `dist/db/`).
 
 Mã nạp dữ liệu mẫu nằm trong `db/seed-data.js`. Bundle máy chủ dùng các hàm này qua thủ tục quản trị. Chạy CLI riêng qua `yarn db:seed` để nạp dữ liệu chủ động. Khi đặt `SKIP_SEED=true` trong Docker, hãy cung cấp cơ sở dữ liệu đã có schema.
 
@@ -204,7 +204,7 @@ Quan hệ: `users → posts` (1:N), `posts → comments` (1:N), `users → album
 
 - Test dùng database SQLite trong bộ nhớ (`:memory:`) để tránh tác dụng phụ
 - `api/__tests__/vitest.setup.ts` đặt tất cả biến môi trường và tắt Redis/rate-limiting cho test
-- 19 file test bao phủ: REST endpoints, tRPC procedures, rate limiter, Redis cache, admin auth, settings, env config, trường hợp biên
+- Các file test API bao phủ: REST endpoints, tRPC procedures, rate limiter, Redis cache, admin auth, settings, env config, trường hợp biên
 - Integration tests chạy với HTTP server thật qua `app.request()`
 
 **Frontend (Vitest, môi trường `jsdom`):**
@@ -212,7 +212,7 @@ Quan hệ: `users → posts` (1:N), `posts → comments` (1:N), `users → album
 - Component được test với `@vue/test-utils` (shallowMount + mount)
 - tRPC calls được giả lập để tránh phụ thuộc server
 - Vue Router, Lucide icons, và window.matchMedia được giả lập
-- 31 file test bao phủ: tất cả 14 components, 3 composables, 8 pages, hàm tiện ích
+- Kiểm thử bao phủ các component, composable, trang và hàm tiện ích
 
 ### Cấu hình CORS
 
@@ -257,3 +257,6 @@ Trong môi trường phát triển, `@hono/vite-dev-server` chạy Hono API serv
 | `CORS_ORIGINS`            | Có (production) | `*`                                                     | Các origin CORS được phép, phân tách bằng dấu phẩy. Wildcard (`*`) bị từ chối trong production — đặt origin cụ thể như `http://localhost:5173,https://example.com` |
 | `TRUSTED_PROXY_CIDRS`     | Không           | `127.0.0.1,::1` | Dải CIDR proxy đáng tin cậy để phân giải IP client. Chỉ IP từ proxy đáng tin cậy trong `X-Forwarded-For` mới được dùng cho rate limiting và login throttling       |
 | `SKIP_SEED` | Không | `false` | Bỏ qua bước chuẩn bị khi khởi động Docker. Cần chuẩn bị schema trước. |
+| `SEED_DATA_ON_STARTUP` | Không | `false` | Nạp dữ liệu mẫu ở lần khởi động container đầu tiên. |
+| `DEFAULT_PAGE_SIZE` | Không | `10` | Số bản ghi mặc định mỗi trang. |
+| `MAX_PAGE_SIZE` | Không | `100` | Giới hạn bản ghi mỗi request. |

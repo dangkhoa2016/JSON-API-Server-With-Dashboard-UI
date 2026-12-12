@@ -9,6 +9,8 @@ import { replaceSeedData } from "../db/seed-data";
 import type { SeedDb } from "../db/config";
 import { createSession, verifySession } from "./lib/adminAuth";
 import { validateRedisUrl } from "@db/redis-url";
+import { invalidateCache } from "./lib/redis";
+import { VALID_RESOURCES } from "./jsonServerRouter";
 const ALLOWED_RESET_KEYS = new Set([
   "ADMIN_USERNAME",
   "ADMIN_PASSWORD_HASH",
@@ -320,6 +322,7 @@ export const adminRouter = createRouter({
       await db.transaction(async tx => {
         await replaceSeedData(tx as unknown as SeedDb);
       });
+      await Promise.all(VALID_RESOURCES.map(resource => invalidateCache(`cache:${resource}:*`)));
       return { ok: true };
     }),
 
@@ -328,6 +331,7 @@ export const adminRouter = createRouter({
       await db.transaction(async tx => {
         await replaceSeedData(tx as unknown as SeedDb, true);
       });
+      await Promise.all(VALID_RESOURCES.map(resource => invalidateCache(`cache:${resource}:*`)));
       return { ok: true };
     }),
   }),

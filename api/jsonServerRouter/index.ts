@@ -51,7 +51,7 @@ function createCrudRoutes<TTable extends ResourceTable>(
     count: publicQuery.query(() => handleCount(name, table)),
 
     getById: publicQuery
-      .input(z.object({ id: z.number().int().positive() }))
+      .input(z.object({ id: z.number().int() }))
       .query(({ input }) => handleGetById<Row>(name, table, input.id)),
 
     create: publicQuery
@@ -61,7 +61,7 @@ function createCrudRoutes<TTable extends ResourceTable>(
       ),
 
     update: publicQuery
-      .input(z.object({ id: z.number().int().positive(), data: updateSchema }))
+      .input(z.object({ id: z.number().int(), data: updateSchema }))
       .mutation(({ input }) =>
         handleUpdate<Row>(
           name,
@@ -72,7 +72,7 @@ function createCrudRoutes<TTable extends ResourceTable>(
       ),
 
     delete: publicQuery
-      .input(z.object({ id: z.number().int().positive() }))
+      .input(z.object({ id: z.number().int() }))
       .mutation(({ input }) => handleDelete(name, table, input.id)),
   });
 }
@@ -116,6 +116,39 @@ function deserializeUser(user: User): DeserializedUser {
         ? tryParseJson(user.company)
         : user.company,
   };
+}
+
+// The REST contract accepts sparse records. UI procedures retain stricter form validation.
+const textField = z.string().nullable().optional();
+const foreignKey = z.number().int().nullable().optional();
+const jsonField = z.union([z.string(), z.record(z.string(), z.unknown())]).nullable().optional();
+const restFields = {
+  users: { name: textField, username: textField, email: textField, phone: textField, website: textField, address: jsonField, company: jsonField },
+  posts: { userId: foreignKey, title: textField, body: textField },
+  comments: { postId: foreignKey, name: textField, email: textField, body: textField },
+  albums: { userId: foreignKey, title: textField },
+  photos: { albumId: foreignKey, title: textField, url: textField, thumbnailUrl: textField },
+  todos: { userId: foreignKey, title: textField, completed: z.boolean().optional() },
+};
+const resourceTables = { users, posts, comments, albums, photos, todos };
+type Resource = keyof typeof resourceTables;
+
+export async function writeRestResource(resource: Resource, body: unknown, id?: number, replace = false) {
+  const fields = restFields[resource];
+  const parsed = z.strictObject({ ...fields, id: z.number().int().nullable().optional() }).parse(body);
+  const data: Record<string, unknown> = { ...parsed };
+  if (id !== undefined || data.id == null) delete data.id;
+  if (replace) {
+    for (const key of Object.keys(fields)) {
+      if (!(key in data)) data[key] = key === "completed" ? false : null;
+    }
+  }
+  const values = resource === "users" ? serializeUser(data) : data;
+  const table = resourceTables[resource];
+  const result = id === undefined
+    ? await handleCreate(resource, table, values)
+    : await handleUpdate(resource, table, id, values);
+  return resource === "users" && result ? deserializeUser(result as User) : result;
 }
 
 export type ResourceCounts = Record<(typeof VALID_RESOURCES)[number], number>;
@@ -167,7 +200,7 @@ export const jsonServerRouter = createRouter({
     count: publicQuery.query(() => handleCount("users", users)),
 
     getById: publicQuery
-      .input(z.object({ id: z.number().int().positive() }))
+      .input(z.object({ id: z.number().int() }))
       .query(async ({ input }) => {
         const item = await handleGetById<User>("users", users, input.id);
         return item ? deserializeUser(item) : null;
@@ -175,18 +208,18 @@ export const jsonServerRouter = createRouter({
 
     create: publicQuery
       .input(
-        z.object({
-          name: z.string().optional(),
-          username: z.string().optional(),
-          email: z.string().optional(),
+        z.strictObject({
+          name: z.string().nullable().optional(),
+          username: z.string().nullable().optional(),
+          email: z.string().nullable().optional(),
           address: z
             .union([z.string(), z.record(z.string(), z.unknown())])
-            .optional(),
-          phone: z.string().optional(),
-          website: z.string().optional(),
+            .nullable().optional(),
+          phone: z.string().nullable().optional(),
+          website: z.string().nullable().optional(),
           company: z
             .union([z.string(), z.record(z.string(), z.unknown())])
-            .optional(),
+            .nullable().optional(),
         })
       )
       .mutation(async ({ input }) => {
@@ -201,19 +234,19 @@ export const jsonServerRouter = createRouter({
     update: publicQuery
       .input(
         z.object({
-          id: z.number().int().positive(),
-          data: z.object({
-            name: z.string().optional(),
-            username: z.string().optional(),
-            email: z.string().optional(),
+          id: z.number().int(),
+          data: z.strictObject({
+            name: z.string().nullable().optional(),
+            username: z.string().nullable().optional(),
+            email: z.string().nullable().optional(),
             address: z
               .union([z.string(), z.record(z.string(), z.unknown())])
-              .optional(),
-            phone: z.string().optional(),
-            website: z.string().optional(),
+              .nullable().optional(),
+            phone: z.string().nullable().optional(),
+            website: z.string().nullable().optional(),
             company: z
               .union([z.string(), z.record(z.string(), z.unknown())])
-              .optional(),
+              .nullable().optional(),
           }),
         })
       )
@@ -228,7 +261,7 @@ export const jsonServerRouter = createRouter({
       }),
 
     delete: publicQuery
-      .input(z.object({ id: z.number().int().positive() }))
+      .input(z.object({ id: z.number().int() }))
       .mutation(({ input }) => handleDelete("users", users, input.id)),
   }),
 
@@ -237,12 +270,12 @@ export const jsonServerRouter = createRouter({
     name: "posts",
     table: posts,
     searchFields: ["title", "body"],
-    createSchema: z.object({
+    createSchema: z.strictObject({
       userId: z.number().int().positive(),
       title: z.string().min(1),
       body: z.string().min(1),
     }),
-    updateSchema: z.object({
+    updateSchema: z.strictObject({
       userId: z.number().int().positive().optional(),
       title: z.string().min(1).optional(),
       body: z.string().min(1).optional(),
@@ -254,13 +287,13 @@ export const jsonServerRouter = createRouter({
     name: "comments",
     table: comments,
     searchFields: ["name", "email", "body"],
-    createSchema: z.object({
+    createSchema: z.strictObject({
       postId: z.number().int().positive(),
       name: z.string().min(1),
       email: z.string().email(),
       body: z.string().min(1),
     }),
-    updateSchema: z.object({
+    updateSchema: z.strictObject({
       postId: z.number().int().positive().optional(),
       name: z.string().min(1).optional(),
       email: z.string().email().optional(),
@@ -273,11 +306,11 @@ export const jsonServerRouter = createRouter({
     name: "albums",
     table: albums,
     searchFields: ["title"],
-    createSchema: z.object({
+    createSchema: z.strictObject({
       userId: z.number().int().positive(),
       title: z.string().min(1),
     }),
-    updateSchema: z.object({
+    updateSchema: z.strictObject({
       userId: z.number().int().positive().optional(),
       title: z.string().min(1).optional(),
     }),
@@ -288,13 +321,13 @@ export const jsonServerRouter = createRouter({
     name: "photos",
     table: photos,
     searchFields: ["title", "url", "thumbnailUrl"],
-    createSchema: z.object({
+    createSchema: z.strictObject({
       albumId: z.number().int().positive(),
       title: z.string().min(1),
       url: z.string().url(),
       thumbnailUrl: z.string().url(),
     }),
-    updateSchema: z.object({
+    updateSchema: z.strictObject({
       albumId: z.number().int().positive().optional(),
       title: z.string().min(1).optional(),
       url: z.string().url().optional(),
@@ -307,12 +340,12 @@ export const jsonServerRouter = createRouter({
     name: "todos",
     table: todos,
     searchFields: ["title"],
-    createSchema: z.object({
+    createSchema: z.strictObject({
       userId: z.number().int().positive(),
       title: z.string().min(1),
       completed: z.boolean().default(false),
     }),
-    updateSchema: z.object({
+    updateSchema: z.strictObject({
       userId: z.number().int().positive().optional(),
       title: z.string().min(1).optional(),
       completed: z.boolean().optional(),

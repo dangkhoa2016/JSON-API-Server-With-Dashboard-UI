@@ -7,7 +7,7 @@ export async function setupTestDatabase() {
   await db.run(sql`CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT,
-    username TEXT,
+    username TEXT UNIQUE,
     email TEXT,
     address TEXT,
     phone TEXT,
@@ -17,37 +17,37 @@ export async function setupTestDatabase() {
 
   await db.run(sql`CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    body TEXT NOT NULL
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT,
+    body TEXT
   )`);
 
   await db.run(sql`CREATE TABLE IF NOT EXISTS comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    post_id INTEGER NOT NULL,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL,
-    body TEXT NOT NULL
+    post_id INTEGER REFERENCES posts(id) ON DELETE CASCADE,
+    name TEXT,
+    email TEXT,
+    body TEXT
   )`);
 
   await db.run(sql`CREATE TABLE IF NOT EXISTS albums (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    title TEXT NOT NULL
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT
   )`);
 
   await db.run(sql`CREATE TABLE IF NOT EXISTS photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    album_id INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    url TEXT NOT NULL,
-    thumbnail_url TEXT NOT NULL
+    album_id INTEGER REFERENCES albums(id) ON DELETE CASCADE,
+    title TEXT,
+    url TEXT,
+    thumbnail_url TEXT
   )`);
 
   await db.run(sql`CREATE TABLE IF NOT EXISTS todos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    title TEXT NOT NULL,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT,
     completed INTEGER NOT NULL DEFAULT 0
   )`);
 

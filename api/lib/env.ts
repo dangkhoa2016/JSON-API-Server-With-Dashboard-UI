@@ -46,6 +46,8 @@ export const env = {
   rateLimitEnabled: optionalBool("RATE_LIMIT_ENABLED", true),
   rateLimitWindowMs: optionalInt("RATE_LIMIT_WINDOW_MS", 60000),
   rateLimitMaxRequests: optionalInt("RATE_LIMIT_MAX_REQUESTS", 100),
+  defaultPageSize: Math.max(1, optionalInt("DEFAULT_PAGE_SIZE", 10)),
+  maxPageSize: Math.max(1, optionalInt("MAX_PAGE_SIZE", 100)),
   // Cache config
   cacheEnabled: optionalBool("CACHE_ENABLED", false),
   cacheTtlSeconds: optionalInt("CACHE_TTL_SECONDS", 300),

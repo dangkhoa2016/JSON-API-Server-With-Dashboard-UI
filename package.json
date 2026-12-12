@@ -17,7 +17,7 @@
     "test:e2e": "playwright test",
     "test:coverage-verifier": "bash manual-test-coverage/verify-commit-coverage.test.sh",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
+    "db:migrate": "node --experimental-strip-types db/migrate-cli.js",
     "db:push": "drizzle-kit push",
     "db:seed": "node db/seed.js",
     "db:seed:settings": "node db/seed-settings.js",

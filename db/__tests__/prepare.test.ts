@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  execute: vi.fn(),
+  applyMigrations: vi.fn(),
   close: vi.fn(),
   seedDatabase: vi.fn(),
   seedSettings: vi.fn(),
@@ -13,21 +13,7 @@ vi.mock("@libsql/client", () => ({
   createClient: mocks.createClient,
 }));
 
-vi.mock("node:fs", () => ({
-  readFileSync: vi.fn((path: string) => {
-    if (path.endsWith("_journal.json")) {
-      return JSON.stringify({
-        entries: [{ tag: "0000_test_migration" }],
-      });
-    }
-
-    if (path.endsWith("0000_test_migration.sql")) {
-      return "CREATE TABLE test_table (id INTEGER);";
-    }
-
-    throw new Error(`Unexpected fixture path: ${path}`);
-  }),
-}));
+vi.mock("../migrate", () => ({ applyMigrations: mocks.applyMigrations }));
 
 vi.mock("drizzle-orm/libsql", () => ({
   drizzle: vi.fn(() => ({ kind: "db" })),
@@ -48,32 +34,41 @@ import { DEFAULT_DATABASE_URL } from "../config";
 describe("prepareDatabase", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.execute.mockResolvedValue(undefined);
+    vi.stubEnv("SEED_DATA_ON_STARTUP", "false");
+    mocks.applyMigrations.mockResolvedValue(undefined);
     mocks.seedDatabase.mockResolvedValue(undefined);
     mocks.seedSettings.mockResolvedValue(undefined);
     mocks.seedAdmin.mockResolvedValue(undefined);
   });
 
+  afterEach(() => vi.unstubAllEnvs());
+
   it("closes the client after successful preparation", async () => {
     const { prepareDatabase } = await import("../prepare");
     await prepareDatabase({
-      execute: mocks.execute,
       close: mocks.close,
     } as never);
     expect(mocks.close).toHaveBeenCalledTimes(1);
-    expect(mocks.execute).toHaveBeenCalledWith(
-      "CREATE TABLE test_table (id INTEGER);",
-    );
+    expect(mocks.seedDatabase).not.toHaveBeenCalled();
+    expect(mocks.seedSettings).toHaveBeenCalledTimes(1);
+    expect(mocks.seedAdmin).toHaveBeenCalledTimes(1);
+    expect(mocks.applyMigrations).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads remote demo data only when explicitly enabled", async () => {
+    vi.stubEnv("SEED_DATA_ON_STARTUP", "true");
+    const { prepareDatabase } = await import("../prepare");
+    await prepareDatabase({ close: mocks.close } as never);
+    expect(mocks.seedDatabase).toHaveBeenCalledTimes(1);
   });
 
   it("closes the client when migration execution fails", async () => {
-    mocks.execute.mockRejectedValueOnce(new Error("migration failed"));
+    mocks.applyMigrations.mockRejectedValueOnce(new Error("migration failed"));
     const { prepareDatabase } = await import("../prepare");
 
     await expect(
       prepareDatabase({
-        execute: mocks.execute,
-        close: mocks.close,
+          close: mocks.close,
       } as never),
     ).rejects.toThrow("migration failed");
 
@@ -88,16 +83,15 @@ describe("prepareDatabase", () => {
     const { prepareDatabase } = await import("../prepare");
     await expect(
       prepareDatabase({
-        execute: mocks.execute,
-        close: mocks.close,
+          close: mocks.close,
       } as never),
     ).rejects.toThrow("seed failed");
     expect(mocks.close).toHaveBeenCalledTimes(1);
-    expect(mocks.execute).toHaveBeenCalledTimes(1);
+    expect(mocks.applyMigrations).toHaveBeenCalledTimes(1);
   });
 
   it("main() creates client and calls prepareDatabase", async () => {
-    const mockClient = { execute: mocks.execute, close: mocks.close };
+    const mockClient = { close: mocks.close };
     mocks.createClient.mockReturnValue(mockClient);
     process.env.DATABASE_URL = "file:test.db";
     const { main } = await import("../prepare");
@@ -108,7 +102,7 @@ describe("prepareDatabase", () => {
   });
 
   it("main() uses default URL when DATABASE_URL is not set", async () => {
-    const mockClient = { execute: mocks.execute, close: mocks.close };
+    const mockClient = { close: mocks.close };
     mocks.createClient.mockReturnValue(mockClient);
     delete process.env.DATABASE_URL;
     const { main } = await import("../prepare");

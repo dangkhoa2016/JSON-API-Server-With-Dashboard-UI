@@ -432,7 +432,7 @@ describe('handlers coverage - sorting', () => {
     await r.create({ albumId: 2, title: 'Photo A', url: 'http://example.com/a.jpg', thumbnailUrl: 'http://example.com/at.jpg' })
 
     const result = await r.list({ filters: {}, sort: 'albumId,title', order: 'asc,asc' })
-    expect(result.data[0].title).toBe('Photo A')
+    expect(result.data.map((row: {title: string}) => row.title)).toEqual(['Photo B', 'Photo A'])
   })
 
   it('sorts todos with default order', async () => {
