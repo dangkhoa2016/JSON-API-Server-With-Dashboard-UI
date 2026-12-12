@@ -65,7 +65,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex items-center gap-3">
+  <div class="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
     <!-- Radio group -->
     <fieldset class="flex items-center gap-0 rounded-lg border border-input bg-background p-0.5 shadow-xs">
       <label
@@ -82,7 +82,7 @@ onUnmounted(() => {
           class="sr-only"
           @change="switchMode('client')"
         />
-        On table
+        Current page
       </label>
       <label
         class="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-colors duration-150"
@@ -98,13 +98,13 @@ onUnmounted(() => {
           class="sr-only"
           @change="switchMode('server')"
         />
-        From server
+        All records
       </label>
     </fieldset>
 
     <!-- Search input -->
     <div
-      class="relative flex-1 max-w-md group"
+      class="relative w-full min-w-0 flex-1 max-w-md group"
       @keydown.esc="onEsc"
     >
       <div
@@ -115,11 +115,12 @@ onUnmounted(() => {
           :value="localValue"
           @input="onInput"
           :placeholder="placeholder"
-          class="h-9 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
+          class="h-9 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
         />
         <button
           v-if="localValue"
           class="flex items-center justify-center size-5 rounded-md text-muted-foreground/50 hover:text-foreground hover:bg-accent transition-colors duration-150"
+          aria-label="Clear search"
           @click="clearSearch"
         >
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">

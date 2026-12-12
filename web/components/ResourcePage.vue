@@ -73,7 +73,7 @@ function validateForm(): boolean {
     const value = formData.value[field.key]
     if (field.type === 'boolean') continue
     if (field.type === 'number') {
-      if (value === '' || value === null || value === undefined || isNaN(Number(value))) {
+      if (value === '' || value === null || value === undefined || !Number.isFinite(Number(value))) {
         errors[field.key] = `${field.label} is required`
       }
     } else if (!value || String(value).trim() === '') {
@@ -99,7 +99,7 @@ function handleCreate() {
 }
 
 function handleUpdate() {
-  if (!editingId.value) return
+  if (editingId.value === null) return
   if (!validateForm()) return
   emit('update', editingId.value, { ...formData.value })
   editingId.value = null
@@ -116,6 +116,7 @@ function confirmDelete() {
   if (pendingDeleteId.value !== null) {
     emit('delete', pendingDeleteId.value)
     pendingDeleteId.value = null
+    deleteConfirmOpen.value = false
   }
 }
 
@@ -130,7 +131,10 @@ function openEdit(item: ResourceItem) {
 }
 
 function setFormField(key: string, value: unknown) {
-  formData.value = { ...formData.value, [key]: value }
+  const field = props.fields.find(f => f.key === key)
+  const normalized = field?.type === 'number' && typeof value === 'string' && value.trim() !== ''
+    ? Number(value) : value
+  formData.value = { ...formData.value, [key]: normalized }
 }
 
 function goToPage(p: number) {
@@ -156,11 +160,11 @@ function localSort(items: ResourceItem[]): ResourceItem[] {
 const sortedItems = computed(() => {
   if (!props.items) return []
   if (searchMode.value === 'server') {
-    return localSort(props.items)
+    return props.items
   }
   const filtered = props.items.filter((item: ResourceItem) =>
     props.fields.some((f) =>
-      String(item[f.key] || '')
+      String(item[f.key] ?? '')
         .toLowerCase()
         .includes(search.value.toLowerCase()),
     ),
@@ -170,6 +174,7 @@ const sortedItems = computed(() => {
 
 function onSearchModeChange(mode: 'client' | 'server') {
   searchMode.value = mode
+  if (mode === 'client') emit('search', '')
   emit('update:searchMode', mode)
 }
 
@@ -228,7 +233,7 @@ function onSort(field: string | undefined, order: 'asc' | 'desc') {
     />
 
     <ResourceFormDialog
-      :model-value="!!editingId"
+      :model-value="editingId !== null"
       :title="title"
       :fields="fields"
       :form-data="formData"

@@ -132,7 +132,9 @@ describe('useResourceCrud', () => {
 
   it('handleSort does not throw', () => {
     const crud = useResourceCrud('albums')
+    crud.page.value = 3
     expect(() => crud.handleSort('id', 'desc')).not.toThrow()
+    expect(crud.page.value).toBe(1)
   })
 
   it('supports users resource with correct labels', () => {

@@ -154,6 +154,7 @@ describe('ResourcePage.vue', () => {
     vm.confirmDelete()
     expect(wrapper.emitted('delete')![0]).toEqual([5])
     expect(vm.pendingDeleteId).toBeNull()
+    expect(vm.deleteConfirmOpen).toBe(false)
   })
 
   it('confirmDelete does nothing when pendingDeleteId is null', () => {
@@ -343,6 +344,16 @@ describe('ResourcePage.vue', () => {
     expect(wrapper.emitted('update:page')).toBeFalsy()
   })
 
+  it('sends numeric foreign keys as numbers rather than input strings', () => {
+    const wrapper = shallowMount(ResourcePage, { props: { ...baseProps, fields: [
+      { key: 'userId', label: 'User ID', type: 'number', required: true },
+    ] } })
+    const vm = wrapper.vm as any
+    vm.setFormField('userId', '12')
+    vm.handleCreate()
+    expect(wrapper.emitted('create')?.[0]).toEqual([{ userId: 12 }])
+  })
+
   it('setFormField updates form data', () => {
     const wrapper = shallowMount(ResourcePage, { props: baseProps })
     const vm = wrapper.vm as any
@@ -367,13 +378,23 @@ describe('ResourcePage.vue', () => {
     expect(vm.sortedItems).toEqual([])
   })
 
-  it('server mode sortedItems uses localSort directly', () => {
+  it('server mode preserves server ordering', () => {
     const wrapper = shallowMount(ResourcePage, {
       props: baseProps,
     })
     const vm = wrapper.vm as any
     vm.searchMode = 'server'
-    expect(vm.sortedItems.length).toBe(2)
+    vm.sortField = 'name'
+    vm.sortOrder = 'desc'
+    expect(vm.sortedItems).toEqual(baseProps.items)
+  })
+
+  it('clears the server query when returning to current-page search', () => {
+    const wrapper = shallowMount(ResourcePage, { props: baseProps })
+    const vm = wrapper.vm as any
+    vm.searchMode = 'server'
+    vm.onSearchModeChange('client')
+    expect(wrapper.emitted('search')?.[0]).toEqual([''])
   })
 
   it('handleUpdate validates form before emitting', () => {

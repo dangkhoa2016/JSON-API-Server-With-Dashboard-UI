@@ -8,10 +8,10 @@ export default defineConfig({
   webServer: {
     command: "yarn dev",
     port: 3000,
-    reuseExistingServer: true,
+    reuseExistingServer: false,
     timeout: 30000,
     env: {
-      RATE_LIMIT_MAX_REQUESTS: "100",
+      RATE_LIMIT_ENABLED: "false",
     },
   },
   use: {

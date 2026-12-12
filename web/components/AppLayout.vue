@@ -191,7 +191,7 @@ const navItems = [
     </aside>
 
     <!-- Main Content -->
-    <main ref="mainRef" class="flex-1 overflow-auto">
+    <main ref="mainRef" class="min-w-0 flex-1 overflow-auto">
       <div class="p-6 pt-16 lg:pt-6 max-w-7xl mx-auto">
         <slot />
       </div>

@@ -131,6 +131,7 @@ export function useResourceCrud(
   function handleSort(field: string | undefined, order: "asc" | "desc") {
     sortField.value = field;
     sortOrder.value = order;
+    page.value = 1;
   }
 
   return {
