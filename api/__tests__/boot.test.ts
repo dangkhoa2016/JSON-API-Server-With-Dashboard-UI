@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { sql } from "drizzle-orm";
 import { hash } from "@node-rs/argon2";
 import { TRPCError } from "@trpc/server";
+import { z, ZodError } from "zod";
 
 import app, { contextClientIp } from "../boot";
 import { getDb } from "../queries/connection";
@@ -966,6 +967,95 @@ describe("REST boundary cases", () => {
     const res = await app.request("/api/posts?_page=9007199254740991&_limit=100");
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({data: [], total: 3});
+  });
+});
+
+describe("REST validation and filtering edge cases", () => {
+  it.each(["/api/unknown/1/posts", "/api/users/1/unknown", "/api/users/1x/posts"])(
+    "rejects invalid nested path %s", async path => {
+      expect((await app.request(path)).status).toBe(404);
+    }
+  );
+
+  it("rejects malformed nested foreign key filters without returning unrelated records", async () => {
+    expect(await (await app.request("/api/users/1/posts?userId=1x")).json()).toEqual({ data: [], total: 0 });
+  });
+
+  it("handles nested database failures with the REST error contract", async () => {
+    vi.mocked(getDb).mockImplementationOnce(() => {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "nested lookup failed" });
+    });
+    const res = await app.request("/api/users/1/posts");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ message: "nested lookup failed" });
+  });
+
+  it.each(["PUT", "PATCH"])("rejects invalid fields during %s", async method => {
+    const res = await app.request("/api/users/1", {
+      method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ unexpected: "field" }),
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "Invalid resource fields" });
+  });
+
+  it.each(["false", "0"])("filters false boolean aliases (%s)", async completed => {
+    const res = await app.request("/api/todos?completed=" + completed);
+    expect(res.status).toBe(200);
+    const body = await res.json() as JsonBody;
+    expect(body.total).toBeGreaterThan(0);
+    expect(body.data.every(row => row.completed === false)).toBe(true);
+  });
+
+  it.each(["/api/todos?completed=invalid", "/api/posts?userId=", "/api/posts?userId=invalid"])(
+    "does not coerce invalid filters (%s)", async path => {
+      expect(await (await app.request(path)).json()).toEqual({ data: [], total: 0 });
+    }
+  );
+
+  it("uses an end-only range with a zero offset", async () => {
+    const res = await app.request("/api/posts?_end=1");
+    expect(res.status).toBe(200);
+    const body = await res.json() as JsonBody;
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0].id).toBe(1);
+    expect(body.total).toBe(3);
+  });
+
+  it("resets an omitted completed field during full replacement", async () => {
+    const res = await app.request("/api/todos/2", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: 1, title: "replaced" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: 2, title: "replaced", completed: false });
+  });
+});
+
+describe("REST mutation failures", () => {
+  it("maps a wrapped validation error from a PUT dependency to 422", async () => {
+    const invalid = z.string().safeParse(42);
+    if (invalid.success) throw new Error("Expected invalid fixture");
+    expect(invalid.error).toBeInstanceOf(ZodError);
+    vi.mocked(getDb).mockImplementationOnce(() => {
+      throw new TRPCError({ code: "BAD_REQUEST", cause: invalid.error });
+    });
+    const res = await app.request("/api/users/1", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "valid" }),
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: "Invalid resource fields" });
+  });
+
+  it("returns a server error for a non-integrity database write failure", async () => {
+    const db = getDb();
+    await db.run(sql`ALTER TABLE users RENAME TO unavailable_users`);
+    try {
+      const res = await app.request("/api/users", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "blocked" }),
+      });
+      expect(res.status).toBe(500);
+    } finally {
+      await db.run(sql`ALTER TABLE unavailable_users RENAME TO users`);
+    }
   });
 });
 

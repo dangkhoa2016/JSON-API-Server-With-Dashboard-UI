@@ -14,6 +14,7 @@
 
 - Resource integrity migrations preserve existing data and enforce foreign-key and uniqueness constraints.
 - REST PUT replaces fields; PATCH updates only supplied fields, with explicit validation and conflict responses.
+- Multi-platform Docker publication requires successful CI for the exact main revision and manual dispatch.
 
 ### Security
 
@@ -23,3 +24,4 @@
 ### Testing and documentation
 
 - Automated API, database, and frontend coverage, Playwright browser workflows, and HTTP acceptance scripts.
+- English and Vietnamese setup, technical, contribution, and Docker deployment guides.

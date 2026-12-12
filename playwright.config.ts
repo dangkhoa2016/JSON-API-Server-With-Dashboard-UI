@@ -3,6 +3,8 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "./web/e2e",
   fullyParallel: false,
+  // Admin and resource specs share the seeded settings database.
+  workers: 1,
   retries: 1,
   timeout: 30000,
   webServer: {
