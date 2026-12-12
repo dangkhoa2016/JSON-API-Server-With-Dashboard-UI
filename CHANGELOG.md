@@ -12,6 +12,8 @@
 
 ### Changed
 
+- Resource integrity migrations preserve existing data and enforce foreign-key and uniqueness constraints.
+- REST PUT replaces fields; PATCH updates only supplied fields, with explicit validation and conflict responses.
 
 ### Security
 

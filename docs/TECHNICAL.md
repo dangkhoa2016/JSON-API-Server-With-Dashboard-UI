@@ -71,7 +71,7 @@ bin/ → vite.config.ts (dev) or node dist/boot.js (production)
            └── Static files (production only)
 ```
 
-**Docker entrypoint** (`docker-entrypoint.sh`): On cold start (no `/app/data/.seeded` marker), runs `yarn db:prepare` which executes the compiled `dist/db/prepare.js` — applying all migrations from `db/migrations/` and seeding the database. Seeds are pre-compiled during `yarn build` via `scripts/build-seeds.sh` (esbuild bundles of `db/seed.js`, `db/seed-settings.js`, `db/seed-admin.js` into `dist/db/`).
+**Docker entrypoint** (`docker-entrypoint.sh`): On every startup unless `SKIP_SEED=true`, runs `yarn db:prepare` which executes the compiled `dist/db/prepare.js` — applying pending migrations transactionally from `db/migrations/` and preparing settings and the admin account. Remote demo data is opt-in via `SEED_DATA_ON_STARTUP=true` and loaded only when all resource tables are empty. Seeds are pre-compiled during `yarn build` via `scripts/build-seeds.sh` (esbuild bundles of `db/seed.js`, `db/seed-settings.js`, `db/seed-admin.js` into `dist/db/`).
 
 Sample-data functions live in `db/seed-data.js`. The server bundle uses them through admin procedures. Run the separate CLI via `yarn db:seed` to load sample data explicitly. With Docker `SKIP_SEED=true`, provide a database with the schema already applied.
 
@@ -204,7 +204,7 @@ Relations: `users → posts` (1:N), `posts → comments` (1:N), `users → album
 
 - Tests use an in-memory SQLite database (`:memory:`) to avoid side effects
 - `api/__tests__/vitest.setup.ts` sets all environment variables and disables Redis/rate-limiting for tests
-- 19 test files cover: REST endpoints, tRPC procedures, rate limiter, Redis cache, admin auth, settings, env config, edge cases
+- API test files cover: REST endpoints, tRPC procedures, rate limiter, Redis cache, admin auth, settings, env config, edge cases
 - Integration tests run against a real HTTP server via `app.request()`
 
 **Frontend (Vitest, `jsdom` environment):**
@@ -212,7 +212,7 @@ Relations: `users → posts` (1:N), `posts → comments` (1:N), `users → album
 - Components are tested with `@vue/test-utils` (shallowMount + mount)
 - tRPC calls are mocked to avoid server dependency
 - Vue Router, Lucide icons, and window.matchMedia are mocked
-- 31 test files cover: all 14 components, 3 composables, 8 pages, utility functions
+- Tests cover components, composables, pages and utility functions
 
 ### CORS Configuration
 
@@ -257,3 +257,6 @@ In development, `@hono/vite-dev-server` runs the Hono API server inside the Vite
 | `CORS_ORIGINS`            | Yes (production) | `*`                                                     | Comma-separated allowed CORS origins. Wildcard (`*`) rejected in production — set explicit origins like `http://localhost:5173,https://example.com`    |
 | `TRUSTED_PROXY_CIDRS`     | No               | `127.0.0.1,::1` | Trusted proxy CIDR ranges for client IP resolution. Only IPs from trusted proxies in `X-Forwarded-For` are used for rate limiting and login throttling |
 | `SKIP_SEED` | No | `false` | Skip database preparation at Docker startup. Apply the schema separately. |
+| `SEED_DATA_ON_STARTUP` | No | `false` | Opt into sample data on first container startup. |
+| `DEFAULT_PAGE_SIZE` | No | `10` | Default collection page size. |
+| `MAX_PAGE_SIZE` | No | `100` | Maximum records per collection request. |

@@ -15,10 +15,9 @@ set +a
 
 mkdir -p /app/data
 
-if [ "${SKIP_SEED:-false}" != "true" ] && [ ! -f /app/data/.seeded ]; then
+if [ "${SKIP_SEED:-false}" != "true" ]; then
   echo "Running database preparation..."
   yarn db:prepare
-  touch /app/data/.seeded
   echo "Database preparation complete."
 fi
 

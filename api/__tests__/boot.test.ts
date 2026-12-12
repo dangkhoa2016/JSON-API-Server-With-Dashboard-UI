@@ -227,6 +227,7 @@ describe("REST API - /api/:resource", () => {
       const body = (await res.json()) as JsonBody;
       expect(body.name).toBe("Updated User");
       expect(body.email).toBe("updated@test.com");
+      expect(body.username).toBeNull();
     });
 
     it("returns 404 for non-existent id", async () => {
@@ -333,15 +334,15 @@ describe("REST API - /api/:resource", () => {
   describe("DELETE /api/:resource/:id", () => {
     it("deletes a resource", async () => {
       const res = await app.request("/api/users/1", { method: "DELETE" });
-      expect(res.status).toBe(204);
+      expect(res.status).toBe(200);
 
       const checkRes = await app.request("/api/users/1");
       expect(checkRes.status).toBe(404);
     });
 
-    it("returns 204 even for non-existent id", async () => {
+    it("returns 404 for non-existent id", async () => {
       const res = await app.request("/api/users/9999", { method: "DELETE" });
-      expect(res.status).toBe(204);
+      expect(res.status).toBe(404);
     });
 
     it("returns 404 for invalid id", async () => {
@@ -858,5 +859,134 @@ describe("REST API - error handling", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as JsonBody;
     expect(body.message).toBe("db failure");
+  });
+});
+
+
+describe("Shared API contract", () => {
+  it("bounds collection queries without losing the full count", async () => {
+    const db = getDb();
+    for (let i = 4; i <= 110; i++) {
+      await db.run(sql`INSERT INTO todos(id,user_id,title,completed) VALUES (${i},1,'extra',0)`);
+    }
+    for (const [query, expected] of [["", 10], ["?_limit=1000", 100], ["?_start=1", 100], ["?_start=1&_end=1000", 100]] as const) {
+      const res = await app.request("/api/todos" + query);
+      expect(res.status).toBe(200);
+      const body = await res.json() as JsonBody;
+      expect(body.data).toHaveLength(expected);
+      expect(body.total).toBe(110);
+    }
+  });
+
+  it("rejects partial numeric query values and reversed ranges", async () => {
+    for (const query of ["?_limit=1.5","?_page=1x","?_start=5&_end=2"]) {
+      expect((await app.request("/api/posts" + query)).status).toBe(400);
+    }
+    expect((await app.request("/api/users/1x")).status).toBe(404);
+  });
+
+  it("filters booleans according to the database column type", async () => {
+    const res = await app.request("/api/todos?completed=true");
+    expect(res.status).toBe(200);
+    const body = await res.json() as JsonBody;
+    expect(body.total).toBe(1);
+    expect(body.data[0].completed).toBe(true);
+  });
+
+  it("supports nested collections and never lets a query override the parent", async () => {
+    const res = await app.request("/api/users/1/posts");
+    expect(res.status).toBe(200);
+    const body = await res.json() as JsonBody;
+    expect(body.total).toBe(2);
+    expect(body.data.every(row => row.userId === 1)).toBe(true);
+    expect(await (await app.request("/api/users/1/posts?userId=2")).json()).toEqual({data: [], total: 0});
+    expect((await app.request("/api/posts/1/photos")).status).toBe(404);
+    expect((await app.request("/api/users/9999/posts")).status).toBe(404);
+  });
+
+  it("rejects unknown fields and invalid field types", async () => {
+    for (const data of [{unexpected: 1}, {name: 1}]) {
+      const res = await app.request("/api/users", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
+      expect(res.status).toBe(422);
+    }
+  });
+
+  it("rejects non-object JSON bodies", async () => {
+    for (const body of ["null", "[]", "42", '"text"']) {
+      expect((await app.request("/api/users", {method:"POST", headers:{"Content-Type":"application/json"}, body})).status).toBe(400);
+    }
+  });
+});
+
+describe("Database mutation contract", () => {
+  async function write(method: string, path: string, data: object) {
+    return app.request(path, {method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
+  }
+  it("maps foreign key and unique conflicts to 409", async () => {
+    expect((await write("POST", "/api/posts", {userId: 9999})).status).toBe(409);
+    expect((await write("POST", "/api/users", {username: "Bret"})).status).toBe(409);
+    expect((await write("PATCH", "/api/posts/1", {userId: 9999})).status).toBe(409);
+    expect((await write("PATCH", "/api/users/2", {username: "Bret"})).status).toBe(409);
+  });
+  it("supports sparse create, explicit id, PUT defaults and empty PATCH", async () => {
+    const created = await write("POST", "/api/posts", {id: 100, userId: 1, title: "before", body: "old"});
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ id: 100 });
+    const put = await write("PUT", "/api/posts/100", {userId: 1, title: "after"});
+    expect(put.status).toBe(200);
+    expect(await put.json()).toEqual({id:100,userId:1,title:"after",body:null});
+    const patch = await write("PATCH", "/api/posts/100", {});
+    expect(patch.status).toBe(200);
+    expect(await patch.json()).toEqual({id:100,userId:1,title:"after",body:null});
+    expect((await write("POST", "/api/posts", {})).status).toBe(201);
+  });
+  it("cascades through both levels while retaining unrelated rows", async () => {
+    expect((await app.request("/api/users/1", {method:"DELETE"})).status).toBe(200);
+    for (const path of ["posts/1","comments/1","albums/1","photos/1","todos/1","users/1/posts"]) {
+      expect((await app.request("/api/" + path)).status).toBe(404);
+    }
+    expect((await app.request("/api/posts/3")).status).toBe(200);
+  });
+});
+
+describe("REST boundary cases", () => {
+  it.each([0, -7])("allows explicitly created safe integer ID %s to be read, updated and deleted", async id => {
+    const write = (method: string, path: string, data: object) => app.request(path, {
+      method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)
+    });
+    expect((await write("POST", "/api/users", {id, name: "edge"})).status).toBe(201);
+    expect((await write("POST", "/api/posts", {userId: id, title: "child"})).status).toBe(201);
+    expect((await app.request("/api/users/" + id)).status).toBe(200);
+    expect(await (await app.request("/api/users/" + id + "/posts?userId=" + id)).json()).toMatchObject({total: 1});
+    expect((await write("PATCH", "/api/users/" + id, {name: "updated"})).status).toBe(200);
+    expect((await app.request("/api/users/" + id, {method: "DELETE"})).status).toBe(200);
+    expect((await app.request("/api/users/" + id)).status).toBe(404);
+  });
+  it("does not overflow on a very distant page", async () => {
+    const res = await app.request("/api/posts?_page=9007199254740991&_limit=100");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({data: [], total: 3});
+  });
+});
+
+describe("application session header over HTTP", () => {
+  it("accepts custom session through REST and tRPC with independent gateway authorization", async () => {
+    const token = await createSession("admin");
+    const headers = { "X-Dashboard-Session": token, Authorization: "Bearer gateway-token" };
+    const rest = await app.request("/api/admin/settings/APP_SECRET", { headers });
+    expect(rest.status).toBe(200);
+    const trpc = await app.request("/api/trpc/admin.auth.verify", { headers });
+    expect(trpc.status).toBe(200);
+    expect(((await trpc.json()) as JsonBody).result.data.json).toMatchObject({ ok: true, username: "admin" });
+  });
+
+  it("rejects invalid custom session for REST mutations and tRPC verify even with a valid Bearer", async () => {
+    const token = await createSession("admin");
+    const headers = { "X-Dashboard-Session": "forged", Authorization: `Bearer ${token}` };
+    const rest = await app.request("/api/admin/data/seed", { method: "POST", headers });
+    expect(rest.status).toBe(401);
+    const trpc = await app.request("/api/trpc/admin.auth.verify", { headers });
+    expect(trpc.status).toBe(200);
+    expect(((await trpc.json()) as JsonBody).result.data.json).toEqual({ ok: false });
   });
 });

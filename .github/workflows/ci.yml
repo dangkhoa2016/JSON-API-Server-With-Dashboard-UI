@@ -163,7 +163,7 @@ jobs:
       - run: yarn install --immutable
 
       - name: Setup database
-        run: mkdir -p data && yarn db:generate && yarn db:migrate && yarn db:seed && yarn db:seed:settings && yarn db:seed:admin
+        run: mkdir -p data && yarn db:migrate && yarn db:seed:settings && yarn db:seed:admin
         env:
           DATABASE_URL: file:./data/e2e.db
           ADMIN_USERNAME: admin
@@ -171,7 +171,7 @@ jobs:
           APP_SECRET: e2e-test-secret
 
       - name: Install Playwright browsers
-        run: npx playwright install chromium
+        run: yarn playwright install --with-deps chromium
 
       - name: Run E2E tests
         run: npx playwright test
@@ -180,7 +180,9 @@ jobs:
           REDIS_ENABLED: "true"
           REDIS_HOST: localhost
           REDIS_PORT: "6379"
-          RATE_LIMIT_MAX_REQUESTS: "100"
+          CACHE_ENABLED: "true"
+          RATE_LIMIT_ENABLED: "false"
+          APP_SECRET: e2e-test-secret
 
       - uses: actions/upload-artifact@v7
         if: failure()
