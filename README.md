@@ -1,3 +1,25 @@
+---
+# Detailed documentation: https://modelscope.cn/docs/%E5%88%9B%E7%A9%BA%E9%97%B4%E5%8D%A1%E7%89%87
+domain: # Domain: cv/nlp/audio/multi-modal/AutoML
+# - cv
+tags: # Custom tags
+-
+datasets: # Associated datasets
+  evaluation:
+  #- iic/ICDAR13_HCTR_Dataset
+  test:
+  #- iic/MTWI
+  train:
+  #- iic/SIBR
+models: # Associated models
+#- iic/ofa_ocr-recognition_general_base_zh
+
+## Entry file (defaults to app.py for Gradio/Streamlit and index.html for Static HTML)
+# deployspec:
+#   entry_file: app.py
+license: MIT
+---
+
 # JSON API Server With Dashboard UI
 
 [![Node 22.x](https://img.shields.io/badge/Node-22.x-339933?style=flat&logo=node.js&logoColor=white)](https://nodejs.org/)

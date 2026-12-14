@@ -37,16 +37,17 @@ RUN chmod +x /usr/local/bin/docker-redis-run.sh
 
 USER app
 
-ENV PORT=3000
+ENV NODE_ENV=production
+ENV PORT=7860
 ENV RATE_LIMIT_ENABLED=true
 ENV REDIS_ENABLED=true
 ENV REDIS_HOST=127.0.0.1
 ENV LOCAL_REDIS_ENABLED=true
 
-EXPOSE 3000
+EXPOSE 7860
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider "http://127.0.0.1:${PORT:-3000}/api/health" || exit 1
+  CMD wget --no-verbose --tries=1 --spider "http://127.0.0.1:${PORT:-7860}/api/health" || exit 1
 
 LABEL org.opencontainers.image.source="https://github.com/dangkhoa2016/JSON-API-Server-With-Dashboard-UI"
 LABEL org.opencontainers.image.description="Full-stack CRUD application with REST + tRPC API and Vue 3 dashboard UI"

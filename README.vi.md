@@ -361,3 +361,7 @@ Cấu hình `TRUSTED_PROXY_CIDRS` theo các IP/CIDR proxy thực tế được t
 `GET /api/health` bổ sung `redis` (`connected`, `disconnected`, `disabled`) và `rateLimit` (`enabled`, `max`, `windowMs`). HTTP 200/503 tiếp tục phản ánh trạng thái database; Redis mất kết nối có thể sử dụng memory fallback.
 
 Xác thực IP từ proxy (tùy chọn): đặt cả `CLIENT_IP_HEADER=X-Client-IP` và `CLIENT_IP_PROXY_TOKEN` (ít nhất 32 ký tự ASCII in được, không có dấu phẩy hoặc khoảng trắng) trên server. Edge tin cậy phải ghi đè header IP và `X-Client-IP-Proxy-Token`, không chuyển tiếp giá trị của người gọi và phải ngăn truy cập trực tiếp origin. Nếu một trong hai biến khác rỗng, route đang bật rate limit trả HTTP 403 khi assertion thiếu/sai hoặc peer không tin cậy. Route miễn trừ và chế độ tắt rate limit giữ nguyên. Bỏ cả hai biến để dùng resolver cũ. Không để lộ proxy token; public CRUD không yêu cầu người dùng đăng nhập.
+
+## Triển khai trên ModelScope
+
+Cấu hình Docker Studio được khai báo trong phần YAML đầu [README tiếng Anh](README.md). Container của Studio phục vụ ứng dụng trên cổng `7860`.
