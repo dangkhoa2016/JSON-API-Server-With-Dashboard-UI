@@ -1,4 +1,4 @@
-import { vi, describe, it, expect, beforeAll, beforeEach, afterEach, afterAll } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "fs";
 
 vi.mock("@hono/node-server", () => ({
@@ -18,12 +18,14 @@ describe("boot startup", () => {
   describe("dist/public exists", () => {
     let existsSyncSpy: ReturnType<typeof vi.spyOn>;
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       existsSyncSpy = vi.spyOn(fs, "existsSync").mockReturnValue(true);
+      vi.clearAllMocks();
+      vi.resetModules();
       await import("../boot");
     });
 
-    afterAll(() => {
+    afterEach(() => {
       existsSyncSpy.mockRestore();
     });
 
